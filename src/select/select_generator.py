@@ -508,6 +508,8 @@ class CSSGroup:
         t.append('uint32_t count;')
         t.append('uint32_t bin;')
         t.append('css_calculator *calc;')
+        t.append('struct css_variables *variables;')
+        t.append('struct css_variables *own;')
         t.indent(-1)
         t.append('};')
 
@@ -718,7 +720,10 @@ class CSSGroup:
         return t.to_string()
 
     def print_destroy(self, t, p):
-        if p.has_calc:
+        if any(v.type.replace(' ', '') == 'lwc_string*' for v in p.values or []):
+            t.append("if (style->i.{0} != NULL)".format(p.name))
+            t.append("\tlwc_string_unref(style->i.{});".format(p.name))
+        elif p.has_calc:
             t.append("set_{}(style, 0, (css_fixed_or_calc)0, CSS_UNIT_PX);".format(p.name))
         else:
             t.append("/* set_{}(style, 0, 0, CSS_UNIT_PX); */".format(p.name))

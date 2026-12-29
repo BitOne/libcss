@@ -1,10 +1,7 @@
 # Sources
 DIR_SOURCES := helpers.c \
-align_content.c \
-align_items.c \
-align_self.c \
+layers.c \
 azimuth.c \
-background_attachment.c \
 background_color.c \
 background_image.c \
 background_position.c \
@@ -43,6 +40,7 @@ column_width.c \
 content.c \
 counter_increment.c \
 counter_reset.c \
+counter_set.c \
 cue_after.c \
 cue_before.c \
 cursor.c \
@@ -63,7 +61,6 @@ font_style.c \
 font_variant.c \
 font_weight.c \
 height.c \
-justify_content.c \
 left.c \
 letter_spacing.c \
 line_height.c \
@@ -114,6 +111,8 @@ table_layout.c \
 text_align.c \
 text_decoration.c \
 text_indent.c \
+alignment.c \
+value_text.c \
 text_transform.c \
 top.c \
 unicode_bidi.c \

@@ -31,9 +31,9 @@ css_error css__cascade_column_count(uint32_t opv, css_style *style,
 			value = CSS_COLUMN_COUNT_AUTO;
 			break;
 		case COLUMN_COUNT_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_COLUMN_COUNT_SET;
+			count = FROUND(css__read_calc_number(style));
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;

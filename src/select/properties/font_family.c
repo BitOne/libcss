@@ -5,6 +5,9 @@
  * Copyright 2009 John-Mark Bell <jmb@netsurf-browser.org>
  */
 
+#include <string.h>
+#include <strings.h>
+
 #include "bytecode/bytecode.h"
 #include "bytecode/opcodes.h"
 #include "select/propset.h"
@@ -13,6 +16,35 @@
 
 #include "select/properties/properties.h"
 #include "select/properties/helpers.h"
+
+/**
+ * Get the string that stands for a name of a font without quotes.
+ *
+ * The names of generic fonts that have no value of their own get a space at
+ * the start. So no font of a page has the same name.
+ */
+static lwc_string *mark_generic(lwc_string *name)
+{
+	static const char *const words[] = { " system-ui", " math", " emoji",
+		" ui-serif", " ui-sans-serif", " ui-monospace",
+		" ui-rounded" };
+	static lwc_string *marked[sizeof(words) / sizeof(words[0])];
+	const char *s = lwc_string_data(name);
+	size_t length = lwc_string_length(name), i;
+
+	if (length > 13 || strchr("sSmMeEuU", *s) == NULL)
+		return name;
+	for (i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+		if (strlen(words[i] + 1) != length || strncasecmp(words[i] + 1,
+				s, length) != 0)
+			continue;
+		if (marked[i] == NULL && lwc_intern_string(words[i],
+				length + 1, &marked[i]) != lwc_error_ok)
+			marked[i] = NULL;
+		return marked[i] == NULL ? name : marked[i];
+	}
+	return name;
+}
 
 css_error css__cascade_font_family(uint32_t opv, css_style *style,
 		css_select_state *state)
@@ -35,6 +67,8 @@ css_error css__cascade_font_family(uint32_t opv, css_style *style,
 					*((css_code_t *) style->bytecode),
 					&font);
 				advance_bytecode(style, sizeof(css_code_t));
+				if (v == FONT_FAMILY_IDENT_LIST)
+					font = mark_generic(font);
 				break;
 			case FONT_FAMILY_SERIF:
 				if (value == CSS_FONT_FAMILY_INHERIT)
@@ -99,37 +133,8 @@ css_error css__cascade_font_family(uint32_t opv, css_style *style,
 		fonts[n_fonts] = NULL;
 
 		if (value == CSS_FONT_FAMILY_INHERIT) {
-			/* The stylesheet doesn't specify a generic family,
-			 * but it has specified named fonts.
-			 * Fall back to the user agent's default family.
-			 * We don't want to inherit, because that will
-			 * incorrectly overwrite the named fonts list too.
-			 */
-			css_hint hint;
-			css_error error;
-
-			error = state->handler->ua_default_for_property(
-					state->pw, CSS_PROP_FONT_FAMILY, &hint);
-			if (error == CSS_OK) {
-				lwc_string **item;
-
-				value = hint.status;
-
-				for (item = hint.data.strings;
-						item != NULL && (*item) != NULL;
-						item++) {
-					lwc_string_unref(*item);
-				}
-
-				if (hint.data.strings != NULL) {
-					free(hint.data.strings);
-				}
-			}
-
-			if (value == CSS_FONT_FAMILY_INHERIT) {
-				/* No sane UA default: assume sans-serif */
-				value = CSS_FONT_FAMILY_SANS_SERIF;
-			}
+			/* Do not inherit, that would overwrite the names. */
+			value = CSS_FONT_FAMILY_NONE;
 		}
 	}
 

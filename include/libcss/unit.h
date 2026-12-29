@@ -72,7 +72,7 @@ typedef struct css_unit_ctx {
 	/**
 	 * Optional client callback for font measuring.
 	 */
-	const css_unit_len_measure measure;
+	css_unit_len_measure measure;
 } css_unit_ctx;
 
 /**
@@ -147,6 +147,65 @@ css_fixed css_unit_len2device_px(
 		const css_unit_ctx *ctx,
 		const css_fixed length,
 		const css_unit unit);
+
+/**
+ * Tell if a length needs the size of something else.
+ *
+ * \param[in]  length  The length
+ * \param[in]  unit    Its unit
+ * \return true for percentages, and for expressions with percentages.
+ */
+bool css_unit_has_percent(css_fixed length, css_unit unit);
+
+/**
+ * Write a length that is an expression as CSS text.
+ *
+ * \param[in]  style   Style to perform conversion for or NULL.
+ * \param[in]  ctx     Length unit conversion context.
+ * \param[in]  length  Length with the unit CSS_UNIT_CALC.
+ * \param[out] text    Where to write.
+ * \param[in]  size    Size of the text in bytes.
+ */
+void css_unit_calc_text(
+		const css_computed_style *style,
+		const css_unit_ctx *ctx,
+		const css_fixed length,
+		char *text,
+		size_t size);
+
+/**
+ * Convert a length or a percentage to CSS pixels.
+ *
+ * \param[in]  style   Style to perform conversion for or NULL.
+ * \param[in]  ctx     Length unit conversion context.
+ * \param[in]  length  Length to convert.
+ * \param[in]  unit    Current unit of length.
+ * \param[in]  base    What 100% is, in CSS pixels.
+ * \return A length in CSS pixels.
+ */
+css_fixed css_unit_len2css_px_of(
+		const css_computed_style *style,
+		const css_unit_ctx *ctx,
+		const css_fixed length,
+		const css_unit unit,
+		const css_fixed base);
+
+/**
+ * Convert a length or a percentage to device pixels.
+ *
+ * \param[in]  style   Style to perform conversion for or NULL.
+ * \param[in]  ctx     Length unit conversion context.
+ * \param[in]  length  Length to convert.
+ * \param[in]  unit    Current unit of length.
+ * \param[in]  base    What 100% is, in device pixels.
+ * \return A length in device pixels.
+ */
+css_fixed css_unit_len2device_px_of(
+		const css_computed_style *style,
+		const css_unit_ctx *ctx,
+		const css_fixed length,
+		const css_unit unit,
+		const css_fixed base);
 
 #ifdef __cplusplus
 }

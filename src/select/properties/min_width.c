@@ -17,7 +17,7 @@
 css_error css__cascade_min_width(uint32_t opv, css_style *style,
 		css_select_state *state)
 {
-	return css__cascade_length_auto(opv, style, state, set_min_width);
+	return css__cascade_size(opv, style, state, set_min_width);
 }
 
 css_error css__set_min_width_from_hint(const css_hint *hint,

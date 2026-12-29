@@ -83,6 +83,24 @@ css_error css__cascade_display(uint32_t opv, css_style *style,
 		case DISPLAY_INLINE_GRID:
 			value = CSS_DISPLAY_INLINE_GRID;
 			break;
+		case DISPLAY_CONTENTS:
+			value = CSS_DISPLAY_CONTENTS;
+			break;
+		case DISPLAY_FLOW_ROOT:
+			value = CSS_DISPLAY_FLOW_ROOT;
+			break;
+		case DISPLAY_RUBY:
+			value = CSS_DISPLAY_RUBY;
+			break;
+		case DISPLAY_RUBY_TEXT:
+			value = CSS_DISPLAY_RUBY_TEXT;
+			break;
+		case DISPLAY_OLD_BOX:
+			value = CSS_DISPLAY_OLD_BOX;
+			break;
+		case DISPLAY_INLINE_OLD_BOX:
+			value = CSS_DISPLAY_INLINE_OLD_BOX;
+			break;
 		}
 	}
 

@@ -20,12 +20,23 @@ typedef uint32_t css_code_t;
 
 typedef enum css_properties_e opcode_t;
 
+/** A custom property. The strings are its name and its value. */
+#define OP_CUSTOM ((opcode_t) 0x3fe)
+
+/**
+ * A declaration with references. The strings are the name of the property and
+ * the value. A count follows, then as many declarations that say 'unset', for
+ * all properties that the declaration sets.
+ */
+#define OP_REFERENCE ((opcode_t) 0x3ff)
+
 enum flag_value {
 	FLAG_VALUE__NONE   = 0,
 	FLAG_VALUE_INHERIT = 1,
 	FLAG_VALUE_INITIAL = 2,
 	FLAG_VALUE_REVERT  = 3,
 	FLAG_VALUE_UNSET   = 4,
+	FLAG_VALUE_REVERT_LAYER = 5,
 };
 
 enum flag {
@@ -34,6 +45,8 @@ enum flag {
 	FLAG_INITIAL   = (FLAG_VALUE_INITIAL << 1),
 	FLAG_REVERT    = (FLAG_VALUE_REVERT  << 1),
 	FLAG_UNSET     = (FLAG_VALUE_UNSET   << 1),
+	FLAG_REVERT_LAYER = (FLAG_VALUE_REVERT_LAYER << 1),
+	FLAG_LOGICAL   = (1 << 4),	/**< The side follows the direction */
 };
 
 enum calc_opcodes {
@@ -43,6 +56,29 @@ enum calc_opcodes {
 	CALC_SUBTRACT    = '-',
 	CALC_MULTIPLY    = '*',
 	CALC_DIVIDE      = '/',
+	CALC_MIN         = 'm',
+	CALC_MAX         = 'M',
+	CALC_PUSH_DOUBLE = 'D',	/* two words */
+	CALC_ROUND       = 'r',
+	CALC_ROUND_UP    = 'u',
+	CALC_ROUND_DOWN  = 'd',
+	CALC_ROUND_ZERO  = 'z',
+	CALC_MOD         = '%',
+	CALC_REM         = 'R',
+	CALC_ABS         = 'a',
+	CALC_SIGN        = 's',
+	CALC_SIN         = 'S',
+	CALC_COS         = 'C',
+	CALC_TAN         = 'T',
+	CALC_ASIN        = '1',
+	CALC_ACOS        = '2',
+	CALC_ATAN        = '3',
+	CALC_ATAN2       = '4',
+	CALC_POW         = 'p',
+	CALC_SQRT        = 'q',
+	CALC_HYPOT       = 'h',
+	CALC_LOG         = 'l',
+	CALC_EXP         = 'e',
 	CALC_FINISH      = '=',
 };
 
@@ -66,8 +102,17 @@ typedef enum unit {
 	UNIT_VMIN = (1u << 8) + 15,
 	UNIT_VMAX = (1u << 8) + 16,
 	UNIT_Q    = (1u << 8) + 17,
+	UNIT_RLH  = (1u << 8) + 18,
+	UNIT_CAP  = (1u << 8) + 19,
+	UNIT_IC   = (1u << 8) + 20,
+	UNIT_REX  = (1u << 8) + 21,
+	UNIT_RCH  = (1u << 8) + 22,
+	UNIT_RCAP = (1u << 8) + 23,
+
+	UNIT_CALC_LENGTH = (1u << 8) + 0x40, /* number of an expression */
 
 	UNIT_PCT = (1 << 9),
+	UNIT_CALC_PCT = (1 << 9) + 0x40, /* the same, with a percentage */
 
 	UNIT_ANGLE = (1 << 10),
 	UNIT_DEG  = (1 << 10) + 0,

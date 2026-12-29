@@ -32,67 +32,40 @@ css_error css__parse_overflow(css_language *c,
 		css_style *result)
 {
 	int32_t orig_ctx = *ctx;
-	css_error error1, error2 = CSS_OK;
-	const css_token *token;
 	enum flag_value flag_value;
-	bool match;
+	const css_token *token;
+	css_error error;
 
-	token = parserutils_vector_iterate(vector, ctx);
-	if ((token == NULL) || ((token->type != CSS_TOKEN_IDENT))) {
-		*ctx = orig_ctx;
+	token = parserutils_vector_peek(vector, *ctx);
+	if (token == NULL)
 		return CSS_INVALID;
-	}
 
 	flag_value = get_css_flag_value(c, token);
-
 	if (flag_value != FLAG_VALUE__NONE) {
-		error1 = css_stylesheet_style_flag_value(result, flag_value,
+		parserutils_vector_iterate(vector, ctx);
+		error = css_stylesheet_style_flag_value(result, flag_value,
 				CSS_PROP_OVERFLOW_X);
-		error2 = css_stylesheet_style_flag_value(result, flag_value,
+		if (error != CSS_OK)
+			return error;
+		return css_stylesheet_style_flag_value(result, flag_value,
 				CSS_PROP_OVERFLOW_Y);
-
-	} else if ((lwc_string_caseless_isequal(token->idata,
-			c->strings[VISIBLE], &match) == lwc_error_ok &&
-			match)) {
-		error1 = css__stylesheet_style_appendOPV(result,
-				CSS_PROP_OVERFLOW_X, 0, OVERFLOW_VISIBLE);
-		error2 = css__stylesheet_style_appendOPV(result,
-				CSS_PROP_OVERFLOW_Y, 0, OVERFLOW_VISIBLE);
-
-	} else if ((lwc_string_caseless_isequal(token->idata,
-			c->strings[HIDDEN], &match) == lwc_error_ok &&
-			match)) {
-		error1 = css__stylesheet_style_appendOPV(result,
-				CSS_PROP_OVERFLOW_X, 0, OVERFLOW_HIDDEN);
-		error2 = css__stylesheet_style_appendOPV(result,
-				CSS_PROP_OVERFLOW_Y, 0, OVERFLOW_HIDDEN);
-
-	} else if ((lwc_string_caseless_isequal(token->idata,
-			c->strings[SCROLL], &match) == lwc_error_ok &&
-			match)) {
-		error1 = css__stylesheet_style_appendOPV(result,
-				CSS_PROP_OVERFLOW_X, 0, OVERFLOW_SCROLL);
-		error2 = css__stylesheet_style_appendOPV(result,
-				CSS_PROP_OVERFLOW_Y, 0, OVERFLOW_SCROLL);
-
-	} else if ((lwc_string_caseless_isequal(token->idata,
-			c->strings[AUTO], &match) == lwc_error_ok &&
-			match)) {
-		error1 = css__stylesheet_style_appendOPV(result,
-				CSS_PROP_OVERFLOW_X, 0, OVERFLOW_AUTO);
-		error2 = css__stylesheet_style_appendOPV(result,
-				CSS_PROP_OVERFLOW_Y, 0, OVERFLOW_AUTO);
-
-	} else {
-		error1 = CSS_INVALID;
 	}
 
-	if (error2 != CSS_OK)
-		error1 = error2;
+	error = css__parse_overflow_x(c, vector, ctx, result);
+	if (error != CSS_OK)
+		return error;
+	consumeWhitespace(vector, ctx);
 
-	if (error1 != CSS_OK)
+	/* The second value is for the other direction, by default the same */
+	token = parserutils_vector_peek(vector, *ctx);
+	if (token == NULL || tokenIsChar(token, '!')) {
+		int32_t again = orig_ctx;
+
+		return css__parse_overflow_y(c, vector, &again, result);
+	}
+	error = css__parse_overflow_y(c, vector, ctx, result);
+	if (error != CSS_OK)
 		*ctx = orig_ctx;
 
-	return error1;
+	return error;
 }
-

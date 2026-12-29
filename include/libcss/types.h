@@ -98,6 +98,9 @@ typedef enum css_unit {
 	CSS_UNIT_VMIN               = 0x0f,
 	CSS_UNIT_VMAX               = 0x10,
 	CSS_UNIT_Q                  = 0x11,
+	CSS_UNIT_RLH                = 0x12,
+	CSS_UNIT_CAP                = 0x13,
+	CSS_UNIT_IC                 = 0x14,
 
 	CSS_UNIT_PCT                = 0x15,	/* Percentage */
 
@@ -109,9 +112,11 @@ typedef enum css_unit {
 	CSS_UNIT_S                  = 0x1a,
 
 	CSS_UNIT_HZ                 = 0x1b,
-	CSS_UNIT_KHZ                = 0x1c,
+	CSS_UNIT_RCAP               = 0x1c,
 
-	CSS_UNIT_CALC               = 0x1d  /**< Un-resolved calc() */
+	CSS_UNIT_CALC               = 0x1d, /**< Un-resolved calc() */
+	CSS_UNIT_REX                = 0x1e,
+	CSS_UNIT_RCH                = 0x1f
 } css_unit;
 
 /**
@@ -239,6 +244,13 @@ typedef struct css_media {
 	/* Scripting media features */
 	css_media_scripting scripting;
 } css_media;
+
+/** How letters in the value of an attribute are compared */
+typedef enum css_attribute_letters {
+	CSS_ATTRIBUTE_LETTERS_NORMAL,	/**< as the document language says */
+	CSS_ATTRIBUTE_LETTERS_ANY_CASE,	/**< without regard to case */
+	CSS_ATTRIBUTE_LETTERS_EXACT	/**< with regard to case */
+} css_attribute_letters;
 
 /**
  * Type of a qualified name

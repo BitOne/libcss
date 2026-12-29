@@ -45,7 +45,15 @@ typedef enum css_selector_type {
 	CSS_SELECTOR_ATTRIBUTE_INCLUDES,
 	CSS_SELECTOR_ATTRIBUTE_PREFIX,
 	CSS_SELECTOR_ATTRIBUTE_SUFFIX,
-	CSS_SELECTOR_ATTRIBUTE_SUBSTRING
+	CSS_SELECTOR_ATTRIBUTE_SUBSTRING,
+	CSS_SELECTOR_MATCHES,		/**< One of a list, as in :is() */
+	CSS_SELECTOR_HAS,		/**< Relative selectors of :has() */
+	CSS_SELECTOR_ANCHOR,		/**< The element with the :has() */
+	CSS_SELECTOR_SCOPE,		/**< :scope */
+	CSS_SELECTOR_SCOPE_ANCHOR,	/**< The same without specificity */
+	CSS_SELECTOR_STATE,		/**< A state that the client knows */
+	CSS_SELECTOR_HOST,		/**< The element of the shadow root */
+	CSS_SELECTOR_PART		/**< One of the parts of ::part() */
 } css_selector_type;
 
 typedef enum css_combinator {
@@ -53,16 +61,31 @@ typedef enum css_combinator {
 	CSS_COMBINATOR_ANCESTOR,
 	CSS_COMBINATOR_PARENT,
 	CSS_COMBINATOR_SIBLING,
-	CSS_COMBINATOR_GENERIC_SIBLING
+	CSS_COMBINATOR_GENERIC_SIBLING,
+	CSS_COMBINATOR_SLOTTED,		/**< From a slotted element to its
+					 * slot, for ::slotted() */
+	CSS_COMBINATOR_PART		/**< From a part to the element of its
+					 * shadow root, for ::part() */
 } css_combinator;
 
 typedef enum css_selector_detail_value_type {
 	CSS_SELECTOR_DETAIL_VALUE_STRING,
-	CSS_SELECTOR_DETAIL_VALUE_NTH
+	CSS_SELECTOR_DETAIL_VALUE_NTH,
+	CSS_SELECTOR_DETAIL_VALUE_LIST
 } css_selector_detail_value_type;
+
+/** Selectors in the argument of a pseudo class */
+typedef struct css_selector_list {
+	int32_t a;		/**< Data for x = an + b */
+	int32_t b;
+	uint32_t specificity;	/**< Largest specificity of the selectors */
+	uint32_t count;		/**< Number of selectors */
+	css_selector **items;	/**< The selectors, without a rule */
+} css_selector_list;
 
 typedef union css_selector_detail_value {
 	lwc_string *string;		/**< Interned string, or NULL */
+	css_selector_list *list;	/**< Selectors, owned by the detail */
 	struct {
 		int32_t a;
 		int32_t b;
@@ -73,12 +96,13 @@ typedef struct css_selector_detail {
 	css_qname qname;			/**< Interned name */
 	css_selector_detail_value value;	/**< Detail value */
 
-	unsigned int type       : 4,		/**< Type of selector */
+	unsigned int type       : 5,		/**< Type of selector */
 		     comb       : 3,		/**< Type of combinator */
 		     next       : 1,		/**< Another selector detail
 						 * follows */
-		     value_type : 1,		/**< Type of value field */
-		     negate     : 1;		/**< Detail match is inverted */
+		     value_type : 2,		/**< Type of value field */
+		     negate     : 1,		/**< Detail match is inverted */
+		     letters    : 2;		/**< css_attribute_letters */
 } css_selector_detail;
 
 struct css_selector {
@@ -102,7 +126,11 @@ typedef enum css_rule_type {
 	CSS_RULE_IMPORT,
 	CSS_RULE_MEDIA,
 	CSS_RULE_FONT_FACE,
-	CSS_RULE_PAGE
+	CSS_RULE_PAGE,
+	CSS_RULE_KEYFRAMES,
+	CSS_RULE_PROPERTY,
+	CSS_RULE_KEYFRAME,
+	CSS_RULE_FEATURE_VALUES
 } css_rule_type;
 
 typedef enum css_rule_parent_type {
@@ -130,6 +158,21 @@ typedef struct css_rule_selector {
 	css_style *style;
 } css_rule_selector;
 
+/** Place in the cascade of rules without a layer */
+#define CSS_NO_LAYER 127
+
+/** Place of the first layer of the next tree further out. The places of all
+ * the layers of a tree are below it. */
+#define CSS_TREE_LAYERS 128
+
+/** Where the rules of an \@scope rule apply */
+typedef struct css_scope {
+	css_selector_list *start;	/**< Roots, or NULL for the parent of
+					 * the style element */
+	css_selector_list *end;		/**< Elements that are left out with
+					 * what is in them, or NULL */
+} css_scope;
+
 typedef struct css_rule_media {
 	css_rule base;
 
@@ -137,6 +180,18 @@ typedef struct css_rule_media {
 
 	css_rule *first_child;
 	css_rule *last_child;
+
+	lwc_string *layers;		/**< Names of the layers with commas,
+					 * empty for a layer without a name,
+					 * NULL if it is not \@layer */
+	struct css_container_query *container; /**< Conditions of an
+					 * \@container rule, or NULL */
+	struct css_scope *scope;	/**< Limits of an \@scope rule, or NULL */
+	const struct css_rule_media *scoped; /**< The next \@scope rule
+					 * around the rules, or NULL */
+	bool statement;			/**< It is an \@layer without block */
+	uint32_t order;			/**< Place of the layer around the
+					 * rules, CSS_NO_LAYER for none */
 } css_rule_media;
 
 typedef struct css_rule_font_face {
@@ -152,6 +207,37 @@ typedef struct css_rule_page {
 	css_style *style;
 } css_rule_page;
 
+/** One block of a \@keyframes rule. It is not in the lists of the sheet. */
+typedef struct css_rule_keyframe {
+	css_rule base;
+
+	struct css_rule_keyframe *next;	/**< next block of the rule */
+	char *places;			/**< places, separated by commas */
+	char *text;			/**< declarations as text, or NULL */
+	size_t length;			/**< length of the text */
+} css_rule_keyframe;
+
+/** A rule that gives a custom property a type */
+typedef struct css_rule_property {
+	css_rule base;
+
+	lwc_string *name;		/**< name with the dashes */
+	lwc_string *syntax;		/**< types it can have, or NULL */
+	lwc_string *initial;		/**< text of the initial value or NULL */
+	bool inherits;			/**< whether children get the value */
+} css_rule_property;
+
+/** A \@keyframes rule. A \@font-feature-values rule has the same form: its name
+ * is the list of families and its blocks are for kinds of features. */
+typedef struct css_rule_keyframes {
+	css_rule base;
+
+	lwc_string *name;		/**< name of the animation */
+	bool prefixed;			/**< written as \@-webkit-keyframes */
+	css_rule_keyframe *first;	/**< blocks in order */
+	css_rule_keyframe *last;	/**< last block */
+} css_rule_keyframes;
+
 typedef struct css_rule_import {
 	css_rule base;
 
@@ -159,6 +245,9 @@ typedef struct css_rule_import {
 	css_mq_query *media;
 
 	css_stylesheet *sheet;
+
+	lwc_string *layer;		/**< Layer of the sheet, empty for one
+					 * without a name, or NULL */
 } css_rule_import;
 
 typedef struct css_rule_charset {
@@ -189,8 +278,20 @@ struct css_stylesheet {
 	bool quirks_used;			/**< Quirks actually used */
 
 	bool uses_revert;			/**< Uses 'revert' property value */
+	bool uses_layers;			/**< Has cascade layers */
+	bool uses_properties;			/**< Has \@property rules */
+	bool uses_scopes;			/**< Has \@scope rules */
+	uint32_t order;				/**< Place of the layer that the
+						 * sheet is imported into,
+						 * CSS_NO_LAYER for none */
+	bool forgave;				/**< A selector list has parts
+						 * that were left out */
 
 	bool inline_style;			/**< Is an inline style */
+	css_stylesheet *more[3];		/**< More inline styles, which
+						 * this one owns: for the
+						 * element, for ::before and
+						 * for ::after */
 
 	size_t size;				/**< Size, in bytes */
 
@@ -214,6 +315,10 @@ struct css_stylesheet {
 						 * length in entries */
 	uint32_t string_vector_c;               /**< The number of string
 						 * vector entries used */
+
+	struct css_resolved_cache *resolved;	/**< Declarations with
+						 * references that were
+						 * resolved */
 };
 
 css_error css__stylesheet_style_create(css_stylesheet *sheet,
@@ -285,6 +390,11 @@ css_error css__stylesheet_selector_create(css_stylesheet *sheet,
 css_error css__stylesheet_selector_destroy(css_stylesheet *sheet,
 		css_selector *selector);
 
+void css__selector_list_destroy(css_stylesheet *sheet,
+		css_selector_list *list);
+css_error css__selector_list_append(css_selector_list *list,
+		css_selector *selector);
+
 css_error css__stylesheet_selector_detail_init(css_stylesheet *sheet,
 		css_selector_type type, css_qname *qname,
 		css_selector_detail_value value,
@@ -297,8 +407,13 @@ css_error css__stylesheet_selector_append_specific(css_stylesheet *sheet,
 css_error css__stylesheet_selector_combine(css_stylesheet *sheet,
 		css_combinator type, css_selector *a, css_selector *b);
 
+bool css__rule_before_imports(const css_rule *rule);
 css_error css__stylesheet_rule_create(css_stylesheet *sheet, css_rule_type type,
 		css_rule **rule);
+css_rule_keyframe *css__stylesheet_add_keyframe(css_rule *rule,
+		const char *places);
+css_error css__stylesheet_keyframe_add(css_rule *rule, const char *text,
+		size_t length);
 css_error css__stylesheet_rule_destroy(css_stylesheet *sheet, css_rule *rule);
 
 css_error css__stylesheet_rule_add_selector(css_stylesheet *sheet,
@@ -325,6 +440,9 @@ css_error css__stylesheet_remove_rule(css_stylesheet *sheet, css_rule *rule);
 
 css_error css__stylesheet_string_get(css_stylesheet *sheet,
 		uint32_t string_number, lwc_string **string);
+
+css_error css__stylesheet_string_append(css_stylesheet *sheet,
+		lwc_string *string, uint32_t *string_number);
 
 css_error css__stylesheet_string_add(css_stylesheet *sheet,
 		lwc_string *string, uint32_t *string_number);

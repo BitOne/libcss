@@ -64,5 +64,14 @@ css_error css__selector_hash_find_universal(css_selector_hash *hash,
 
 css_error css__selector_hash_size(css_selector_hash *hash, size_t *size);
 
+/**
+ * Get the names that are around all elements that a selector matches.
+ *
+ * \param s      the selector
+ * \param bloom  gets the names, not those of the last part
+ */
+void css__chain_bloom_generate(const struct css_selector *s,
+		css_bloom bloom[CSS_BLOOM_SIZE]);
+
 #endif
 

@@ -15,6 +15,6 @@ css_error css__parse_important(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		uint8_t *result);
 
-void css__make_style_important(css_style *style);
+void css__add_style_flag(css_style *style, uint8_t flag);
 
 #endif

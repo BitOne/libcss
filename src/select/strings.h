@@ -37,6 +37,8 @@ typedef struct {
 	lwc_string *checked;
 	lwc_string *first_line;
 	lwc_string *first_letter;
+	lwc_string *marker;
+	lwc_string *placeholder;
 	lwc_string *before;
 	lwc_string *after;
 

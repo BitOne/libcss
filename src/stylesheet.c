@@ -10,6 +10,7 @@
 #include <stdarg.h>
 
 #include "stylesheet.h"
+#include "select/variables.h"
 #include "bytecode/bytecode.h"
 #include "parse/language.h"
 #include "parse/mq.h"
@@ -17,10 +18,49 @@
 #include "utils/utils.h"
 #include "select/dispatch.h"
 #include "select/font_face.h"
+#include "select/matched.h"
 
 static css_error _add_selectors(css_stylesheet *sheet, css_rule *rule);
 static css_error _remove_selectors(css_stylesheet *sheet, css_rule *rule);
 static size_t _rule_size(const css_rule *rule);
+
+/**
+ * Add a string to a stylesheet's string vector without a search for it.
+ *
+ * \param sheet          The stylesheet to add the string to
+ * \param string         The string, whose reference is taken over
+ * \param string_number  Updated to the string number
+ * \return CSS_OK on success, CSS_NOMEM on memory exhaustion
+ */
+css_error css__stylesheet_string_append(css_stylesheet *sheet,
+		lwc_string *string, uint32_t *string_number)
+{
+	if (sheet->string_vector_c >= sheet->string_vector_l) {
+		/* additional storage must be allocated to deal with
+		 * this request.
+		 */
+		lwc_string **new_vector;
+		uint32_t new_vector_len;
+
+		new_vector_len = sheet->string_vector_l * 2;
+		if (new_vector_len < 16)
+			new_vector_len = 16;
+		new_vector = realloc(sheet->string_vector,
+				new_vector_len * sizeof(lwc_string *));
+
+		if (new_vector == NULL) {
+			lwc_string_unref(string);
+			return CSS_NOMEM;
+		}
+		sheet->string_vector = new_vector;
+		sheet->string_vector_l = new_vector_len;
+	}
+
+	sheet->string_vector[sheet->string_vector_c++] = string;
+	*string_number = sheet->string_vector_c;
+
+	return CSS_OK;
+}
 
 /**
  * Add a string to a stylesheet's string vector.
@@ -66,31 +106,7 @@ css_error css__stylesheet_string_add(css_stylesheet *sheet, lwc_string *string, 
 	}
 
 	/* string does not exist in current vector, add a new one */
-
-	if (sheet->string_vector_c >= sheet->string_vector_l) {
-		/* additional storage must be allocated to deal with
-		 * this request.
-		 */
-		lwc_string **new_vector;
-		uint32_t new_vector_len;
-
-		new_vector_len = sheet->string_vector_l + 256;
-		new_vector = realloc(sheet->string_vector,
-				new_vector_len * sizeof(lwc_string *));
-
-		if (new_vector == NULL) {
-			lwc_string_unref(string);
-			return CSS_NOMEM;
-		}
-		sheet->string_vector = new_vector;
-		sheet->string_vector_l = new_vector_len;
-	}
-
-	sheet->string_vector_c++;
-	sheet->string_vector[new_string_number] = string;
-	*string_number = (new_string_number + 1);
-
-	return CSS_OK;
+	return css__stylesheet_string_append(sheet, string, string_number);
 }
 
 /**
@@ -193,7 +209,9 @@ css_error css_stylesheet_create(const css_stylesheet_params *params,
 		return error;
 	}
 
-	error = css__selector_hash_create(&sheet->selectors);
+	sheet->selectors = NULL;
+	if (params->inline_style == false)
+		error = css__selector_hash_create(&sheet->selectors);
 	if (error != CSS_OK) {
 		css__language_destroy(sheet->parser_frontend);
 		css__parser_destroy(sheet->parser);
@@ -225,6 +243,7 @@ css_error css_stylesheet_create(const css_stylesheet_params *params,
 		}
 	}
 
+	sheet->order = CSS_NO_LAYER;
 	sheet->resolve = params->resolve;
 	sheet->resolve_pw = params->resolve_pw;
 
@@ -278,6 +297,8 @@ css_error css_stylesheet_destroy(css_stylesheet *sheet)
 
 	css__selector_hash_destroy(sheet->selectors);
 
+	css__declaration_cache_destroy(sheet);
+
 	/* These three may have been destroyed when parsing completed */
 	if (sheet->parser_frontend != NULL)
 		css__language_destroy(sheet->parser_frontend);
@@ -298,9 +319,24 @@ css_error css_stylesheet_destroy(css_stylesheet *sheet)
 
 	css__propstrings_unref();
 
+	for (index = 0; index < 3; index++)
+		css_stylesheet_destroy(sheet->more[index]);
+
 	free(sheet);
 
 	return CSS_OK;
+}
+
+/* exported function documented in libcss/stylesheet.h */
+void css_stylesheet_add_inline(css_stylesheet *sheet,
+		css_stylesheet *const more[3])
+{
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		css_stylesheet_destroy(sheet->more[i]);
+		sheet->more[i] = more[i];
+	}
 }
 
 /**
@@ -363,9 +399,7 @@ css_error css_stylesheet_data_done(css_stylesheet *sheet)
 	for (r = sheet->rule_list; r != NULL; r = r->next) {
 		const css_rule_import *i = (const css_rule_import *) r;
 
-		if (r->type != CSS_RULE_UNKNOWN &&
-				r->type != CSS_RULE_CHARSET &&
-				r->type != CSS_RULE_IMPORT)
+		if (css__rule_before_imports(r) == false)
 			break;
 
 		if (r->type == CSS_RULE_IMPORT && i->sheet == NULL)
@@ -408,9 +442,7 @@ css_error css_stylesheet_next_pending_import(css_stylesheet *parent,
 	for (r = parent->rule_list; r != NULL; r = r->next) {
 		const css_rule_import *i = (const css_rule_import *) r;
 
-		if (r->type != CSS_RULE_UNKNOWN &&
-				r->type != CSS_RULE_CHARSET &&
-				r->type != CSS_RULE_IMPORT)
+		if (css__rule_before_imports(r) == false)
 			break;
 
 		if (r->type == CSS_RULE_IMPORT && i->sheet == NULL) {
@@ -445,13 +477,15 @@ css_error css_stylesheet_register_import(css_stylesheet *parent,
 	for (r = parent->rule_list; r != NULL; r = r->next) {
 		css_rule_import *i = (css_rule_import *) r;
 
-		if (r->type != CSS_RULE_UNKNOWN &&
-				r->type != CSS_RULE_CHARSET &&
-				r->type != CSS_RULE_IMPORT)
+		if (css__rule_before_imports(r) == false)
 			break;
 
 		if (r->type == CSS_RULE_IMPORT && i->sheet == NULL) {
 			i->sheet = import;
+			parent->uses_layers |= import->uses_layers;
+			parent->uses_scopes |= import->uses_scopes;
+			parent->uses_properties |= import->uses_properties;
+			parent->uses_revert |= import->uses_revert;
 
 			return CSS_OK;
 		}
@@ -831,6 +865,70 @@ css_error css__stylesheet_selector_create(css_stylesheet *sheet,
 }
 
 /**
+ * Free what the details of a selector refer to
+ *
+ * \param sheet	    The stylesheet context
+ * \param selector  The selector
+ */
+static void destroy_details(css_stylesheet *sheet, css_selector *selector)
+{
+	css_selector_detail *detail = &selector->data;
+
+	while (detail != NULL) {
+		lwc_string_unref(detail->qname.ns);
+		lwc_string_unref(detail->qname.name);
+
+		if (detail->value_type == CSS_SELECTOR_DETAIL_VALUE_LIST)
+			css__selector_list_destroy(sheet, detail->value.list);
+		else if (detail->value_type ==
+				CSS_SELECTOR_DETAIL_VALUE_STRING &&
+				detail->value.string != NULL)
+			lwc_string_unref(detail->value.string);
+
+		detail = detail->next ? detail + 1 : NULL;
+	}
+}
+
+/**
+ * Destroy the selectors of an argument
+ *
+ * \param sheet  The stylesheet context
+ * \param list   The list to destroy
+ */
+void css__selector_list_destroy(css_stylesheet *sheet, css_selector_list *list)
+{
+	uint32_t i;
+
+	for (i = 0; i < list->count; i++)
+		css__stylesheet_selector_destroy(sheet, list->items[i]);
+	free(list->items);
+	free(list);
+}
+
+/**
+ * Add a selector to an argument
+ *
+ * \param list      The list to extend
+ * \param selector  The selector, which then belongs to the list
+ * \return CSS_OK on success, CSS_NOMEM on memory exhaustion
+ */
+css_error css__selector_list_append(css_selector_list *list,
+		css_selector *selector)
+{
+	css_selector **items = realloc(list->items,
+			(list->count + 1) * sizeof(*items));
+
+	if (items == NULL)
+		return CSS_NOMEM;
+	items[list->count++] = selector;
+	list->items = items;
+	if (selector->specificity > list->specificity)
+		list->specificity = selector->specificity;
+
+	return CSS_OK;
+}
+
+/**
  * Destroy a selector object
  *
  * \param sheet	    The stylesheet context
@@ -841,7 +939,6 @@ css_error css__stylesheet_selector_destroy(css_stylesheet *sheet,
 		css_selector *selector)
 {
 	css_selector *c, *d;
-	css_selector_detail *detail;
 
 	if (sheet == NULL || selector == NULL)
 		return CSS_BADPARM;
@@ -853,40 +950,11 @@ css_error css__stylesheet_selector_destroy(css_stylesheet *sheet,
 	for (c = selector->combinator; c != NULL; c = d) {
 		d = c->combinator;
 
-		for (detail = &c->data; detail;) {
-			lwc_string_unref(detail->qname.ns);
-			lwc_string_unref(detail->qname.name);
-
-			if (detail->value_type ==
-					CSS_SELECTOR_DETAIL_VALUE_STRING &&
-					detail->value.string != NULL) {
-				lwc_string_unref(detail->value.string);
-			}
-
-			if (detail->next)
-				detail++;
-			else
-				detail = NULL;
-		}
-
+		destroy_details(sheet, c);
 		free(c);
 	}
 
-	for (detail = &selector->data; detail;) {
-		lwc_string_unref(detail->qname.ns);
-		lwc_string_unref(detail->qname.name);
-
-		if (detail->value_type == CSS_SELECTOR_DETAIL_VALUE_STRING &&
-				detail->value.string != NULL) {
-			lwc_string_unref(detail->value.string);
-		}
-
-		if (detail->next)
-			detail++;
-		else
-			detail = NULL;
-	}
-
+	destroy_details(sheet, selector);
 
 	/* Destroy this selector */
 	free(selector);
@@ -938,6 +1006,8 @@ css_error css__stylesheet_selector_detail_init(css_stylesheet *sheet,
  * \param parent    Pointer to pointer to the parent selector (updated on exit)
  * \param specific  The selector to append (copied)
  * \return CSS_OK on success, appropriate error otherwise.
+ *
+ * \note On success a list of selectors in the detail belongs to \a parent.
  */
 css_error css__stylesheet_selector_append_specific(css_stylesheet *sheet,
 		css_selector **parent, const css_selector_detail *detail)
@@ -981,8 +1051,24 @@ css_error css__stylesheet_selector_append_specific(css_stylesheet *sheet,
 
 	/* Update parent's specificity */
 	switch (detail->type) {
-	case CSS_SELECTOR_CLASS:
+	case CSS_SELECTOR_MATCHES:
+	case CSS_SELECTOR_HAS:
+		(*parent)->specificity += detail->value.list->specificity;
+		break;
+	case CSS_SELECTOR_ANCHOR:
+	case CSS_SELECTOR_SCOPE_ANCHOR:
+	case CSS_SELECTOR_PART:
+		break;
+	case CSS_SELECTOR_HOST:
 	case CSS_SELECTOR_PSEUDO_CLASS:
+		if (detail->value_type == CSS_SELECTOR_DETAIL_VALUE_LIST)
+			(*parent)->specificity +=
+					detail->value.list->specificity;
+		(*parent)->specificity += CSS_SPECIFICITY_C;
+		break;
+	case CSS_SELECTOR_STATE:
+	case CSS_SELECTOR_SCOPE:
+	case CSS_SELECTOR_CLASS:
 	case CSS_SELECTOR_ATTRIBUTE:
 	case CSS_SELECTOR_ATTRIBUTE_EQUAL:
 	case CSS_SELECTOR_ATTRIBUTE_DASHMATCH:
@@ -1045,6 +1131,16 @@ css_error css__stylesheet_selector_combine(css_stylesheet *sheet,
 	return CSS_OK;
 }
 
+/** Tell if a rule is one that an \@import can come after. */
+bool css__rule_before_imports(const css_rule *rule)
+{
+	return rule->type == CSS_RULE_UNKNOWN ||
+			rule->type == CSS_RULE_CHARSET ||
+			rule->type == CSS_RULE_IMPORT ||
+			(rule->type == CSS_RULE_MEDIA &&
+			((const css_rule_media *) rule)->statement);
+}
+
 /**
  * Create a CSS rule
  *
@@ -1086,6 +1182,16 @@ css_error css__stylesheet_rule_create(css_stylesheet *sheet, css_rule_type type,
 	case CSS_RULE_PAGE:
 		required = sizeof(css_rule_page);
 		break;
+	case CSS_RULE_KEYFRAMES:
+	case CSS_RULE_FEATURE_VALUES:
+		required = sizeof(css_rule_keyframes);
+		break;
+	case CSS_RULE_PROPERTY:
+		required = sizeof(css_rule_property);
+		break;
+	case CSS_RULE_KEYFRAME:
+		required = sizeof(css_rule_keyframe);
+		break;
 	}
 
 	r = malloc(required);
@@ -1095,6 +1201,8 @@ css_error css__stylesheet_rule_create(css_stylesheet *sheet, css_rule_type type,
 	memset(r, 0, required);
 
 	r->type = type;
+	if (type == CSS_RULE_MEDIA)
+		((css_rule_media *) r)->order = CSS_NO_LAYER;
 
 	*rule = r;
 
@@ -1116,6 +1224,9 @@ css_error css__stylesheet_rule_destroy(css_stylesheet *sheet, css_rule *rule)
 	/* Must be detached from parent/siblings */
 	assert(rule->parent == NULL && rule->next == NULL &&
 			rule->prev == NULL);
+
+	if (sheet->inline_style == false)
+		css__matched_forget();
 
 	/* Destroy type-specific contents */
 	switch (rule->type) {
@@ -1153,6 +1264,7 @@ css_error css__stylesheet_rule_destroy(css_stylesheet *sheet, css_rule *rule)
 		css_rule_import *import = (css_rule_import *) rule;
 
 		lwc_string_unref(import->url);
+		lwc_string_unref(import->layer);
 
 		if (import->media != NULL) {
 			css__mq_query_destroy(import->media);
@@ -1166,6 +1278,17 @@ css_error css__stylesheet_rule_destroy(css_stylesheet *sheet, css_rule *rule)
 		css_rule_media *media = (css_rule_media *) rule;
 		css_rule *c, *d;
 
+		lwc_string_unref(media->layers);
+		css__container_query_destroy(media->container);
+		if (media->scope != NULL) {
+			if (media->scope->start != NULL)
+				css__selector_list_destroy(sheet,
+						media->scope->start);
+			if (media->scope->end != NULL)
+				css__selector_list_destroy(sheet,
+						media->scope->end);
+			free(media->scope);
+		}
 		if (media->media != NULL) {
 			css__mq_query_destroy(media->media);
 		}
@@ -1203,10 +1326,93 @@ css_error css__stylesheet_rule_destroy(css_stylesheet *sheet, css_rule *rule)
 			css__stylesheet_style_destroy(page->style);
 	}
 		break;
+	case CSS_RULE_PROPERTY:
+	{
+		css_rule_property *p = (css_rule_property *) rule;
+
+		if (p->name != NULL)
+			lwc_string_unref(p->name);
+		if (p->syntax != NULL)
+			lwc_string_unref(p->syntax);
+		if (p->initial != NULL)
+			lwc_string_unref(p->initial);
+	}
+		break;
+	case CSS_RULE_KEYFRAMES:
+	case CSS_RULE_FEATURE_VALUES:
+	{
+		css_rule_keyframes *k = (css_rule_keyframes *) rule;
+		css_rule_keyframe *f, *next;
+
+		for (f = k->first; f != NULL; f = next) {
+			next = f->next;
+			free(f->places);
+			free(f->text);
+			free(f);
+		}
+		lwc_string_unref(k->name);
+	}
+		break;
 	}
 
 	/* Destroy rule */
 	free(rule);
+
+	return CSS_OK;
+}
+
+/**
+ * Add a block to a \@keyframes rule
+ *
+ * \param rule    The rule
+ * \param places  Places of the block, separated by commas
+ * \return The block, which belongs to the rule, or NULL
+ */
+css_rule_keyframe *css__stylesheet_add_keyframe(css_rule *rule,
+		const char *places)
+{
+	css_rule_keyframes *k = (css_rule_keyframes *) rule;
+	css_rule_keyframe *f = calloc(1, sizeof(*f));
+
+	if (f == NULL)
+		return NULL;
+	f->places = strdup(places);
+	if (f->places == NULL) {
+		free(f);
+		return NULL;
+	}
+	f->base.type = CSS_RULE_KEYFRAME;
+	f->base.ptype = CSS_RULE_PARENT_RULE;
+	f->base.parent = rule;
+	if (k->last != NULL)
+		k->last->next = f;
+	else
+		k->first = f;
+	k->last = f;
+
+	return f;
+}
+
+/**
+ * Add text to a block of a \@keyframes rule
+ *
+ * \param rule    The block
+ * \param text    The text
+ * \param length  Length of the text
+ * \return CSS_OK on success, CSS_NOMEM on memory exhaustion
+ */
+css_error css__stylesheet_keyframe_add(css_rule *rule, const char *text,
+		size_t length)
+{
+	css_rule_keyframe *f = (css_rule_keyframe *) rule;
+	char *grown = realloc(f->text, f->length + length + 1);
+
+	if (grown == NULL)
+		return CSS_NOMEM;
+	memcpy(grown + f->length, text, length);
+	f->text = grown;
+	f->length += length;
+	f->text[f->length] = '\0';
 
 	return CSS_OK;
 }
@@ -1273,6 +1479,8 @@ css_error css__stylesheet_rule_append_style(css_stylesheet *sheet,
 		current_style = ((css_rule_page *) rule)->style;
 
 	if (current_style != NULL) {
+		if (sheet->inline_style == false)
+			css__matched_forget();
 		error = css__stylesheet_merge_style(current_style, style);
 
 		if (error != CSS_OK)
@@ -1425,6 +1633,13 @@ css_error css__stylesheet_add_rule(css_stylesheet *sheet, css_rule *rule,
 	 * because selector chains consider the rule index for sort order
 	 */
 	rule->index = sheet->rule_count;
+
+	if (rule->type == CSS_RULE_MEDIA) {
+		css_rule_media *group = (css_rule_media *) rule;
+
+		group->scoped = group->scope != NULL ? group : parent == NULL ?
+				NULL : ((css_rule_media *) parent)->scoped;
+	}
 
 	/* Add any selectors to the hash */
 	error = _add_selectors(sheet, rule);
@@ -1720,4 +1935,11 @@ size_t _rule_size(const css_rule *r)
 	}
 
 	return bytes;
+}
+
+/* Function documented in public stylesheet.h */
+css_error css_stylesheet_check_type(css_stylesheet *sheet, const char *syntax,
+		size_t syntax_len, const char *value, size_t value_len)
+{
+	return css__typed_check(sheet, syntax, syntax_len, value, value_len);
 }

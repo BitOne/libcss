@@ -721,13 +721,8 @@ static inline void _chain_bloom_add_detail(
 }
 
 
-/**
- * Generate a selector chain's bloom filter
- *
- * \param s		Selector at head of selector chain
- * \param bloom		Bloom filter to generate.
- */
-static void _chain_bloom_generate(const css_selector *s,
+/* exported function documented in select/hash.h */
+void css__chain_bloom_generate(const css_selector *s,
 		css_bloom bloom[CSS_BLOOM_SIZE])
 {
 	css_bloom_init(bloom);
@@ -795,7 +790,7 @@ css_error _insert_into_chain(css_selector_hash *ctx, hash_entry *head,
 	if (head->sel == NULL) {
 		head->sel = selector;
 		head->next = NULL;
-		_chain_bloom_generate(selector, head->sel_chain_bloom);
+		css__chain_bloom_generate(selector, head->sel_chain_bloom);
 
 #ifdef PRINT_CHAIN_BLOOM_DETAILS
 		print_chain_bloom_details(head->sel_chain_bloom);
@@ -834,7 +829,7 @@ css_error _insert_into_chain(css_selector_hash *ctx, hash_entry *head,
 		}
 
 		entry->sel = selector;
-		_chain_bloom_generate(selector, entry->sel_chain_bloom);
+		css__chain_bloom_generate(selector, entry->sel_chain_bloom);
 
 #ifdef PRINT_CHAIN_BLOOM_DETAILS
 		print_chain_bloom_details(entry->sel_chain_bloom);

@@ -26,7 +26,9 @@ struct css_select_handler;
 
 typedef struct css_computed_counter {
 	lwc_string *name;
-	css_fixed value;
+	int32_t value; /**< a whole number */
+	bool reversed; /**< the counter goes down for list items */
+	bool automatic; /**< the start of a reversed counter is not given */
 } css_computed_counter;
 
 typedef struct css_computed_clip_rect {
@@ -56,7 +58,8 @@ enum css_computed_content_type {
 	CSS_COMPUTED_CONTENT_OPEN_QUOTE		= 6,
 	CSS_COMPUTED_CONTENT_CLOSE_QUOTE	= 7,
 	CSS_COMPUTED_CONTENT_NO_OPEN_QUOTE	= 8,
-	CSS_COMPUTED_CONTENT_NO_CLOSE_QUOTE	= 9
+	CSS_COMPUTED_CONTENT_NO_CLOSE_QUOTE	= 9,
+	CSS_COMPUTED_CONTENT_ALT		= 10 /**< alternative text follows */
 };
 
 typedef struct css_computed_content_item {
@@ -68,16 +71,50 @@ typedef struct css_computed_content_item {
 		struct {
 			lwc_string *name;
 			uint8_t style;
+			lwc_string *text; /**< name of the style or NULL */
 		} counter;
 		struct {
 			lwc_string *name;
 			lwc_string *sep;
 			uint8_t style;
+			lwc_string *text; /**< name of the style or NULL */
 		} counters;
 	} data;
 } css_computed_content_item;
 
 css_error css_computed_style_destroy(css_computed_style *style);
+
+/** Hold a style. css_computed_style_destroy() lets it go. */
+css_computed_style *css_computed_style_ref(const css_computed_style *style);
+
+lwc_string *css_computed_custom_property(const css_computed_style *style,
+		lwc_string *name);
+
+/** Tell if a style has a value of an animation-* or transition-* property */
+bool css_computed_has_animation(const css_computed_style *style);
+
+/**
+ * Get the value of an animation-* or transition-* property.
+ *
+ * \param style  The style
+ * \param name   Name of the longhand
+ * \return The value, which belongs to the style, or NULL for the initial one
+ */
+lwc_string *css_computed_animation(const css_computed_style *style,
+		const char *name);
+
+/**
+ * Check a value of an animation-* or transition-* longhand.
+ *
+ * \param property  Name of the property
+ * \param text      The value
+ * \param len       Length of the value
+ * \param value     Updated to the value in its usual form, with a reference
+ * \return CSS_OK on success, CSS_INVALID if the value is not valid,
+ *         appropriate error otherwise
+ */
+css_error css_animation_normalise(const char *property, const char *text,
+		size_t len, lwc_string **value);
 
 css_error css_computed_style_compose(
 		const css_computed_style *restrict parent,
@@ -88,6 +125,23 @@ css_error css_computed_style_compose(
 /******************************************************************************
  * speciality formatters                                                      *
  ******************************************************************************/
+
+/**
+ * Format the value of a counter.
+ *
+ * \param[in] type            counter style, from css_list_style_type_e
+ * \param[in] text            name of the style or symbols(), or NULL
+ * \param[in] value           The value to format
+ * \param[in] affixes         whether to add the prefix and suffix of the style
+ * \param[out] buffer         The buffer to recive the formatted value
+ * \param[in] buffer_length   The length of \a buffer
+ * \param[out] format_length  The length of the formatted value. It can be larger
+ *                            than the buffer, then the value was cut.
+ * \return CSS_OK on success, CSS_INVALID if the type has no text
+ */
+css_error css_format_counter(uint8_t type, lwc_string *text, int value,
+		bool affixes, char *buffer, size_t buffer_length,
+		size_t *format_length);
 
 /**
  * Format a value into a text string controled by a list style
@@ -133,6 +187,10 @@ uint8_t css_computed_word_spacing(
 		css_fixed *length, css_unit *unit);
 
 uint8_t css_computed_counter_increment(
+		const css_computed_style *style,
+		const css_computed_counter **counters);
+
+uint8_t css_computed_counter_set(
 		const css_computed_style *style,
 		const css_computed_counter **counters);
 
@@ -240,6 +298,49 @@ uint8_t css_computed_background_image(
 		const css_computed_style *style,
 		lwc_string **url);
 
+/*
+ * Properties for drawing boxes that are kept as text, see
+ * src/parse/properties/layers.c. The text is NULL for the usual value.
+ * For background_images, background_positions and background_repeats it is
+ * NULL when the simple property without s has the whole value.
+ */
+uint8_t css_computed_background_attachment(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_background_size(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_background_origin(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_background_clip(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_border_top_left_radius(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_border_top_right_radius(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_border_bottom_right_radius(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_border_bottom_left_radius(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_box_shadow(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_background_images(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_background_positions(
+		const css_computed_style *style,
+		lwc_string **text);
+uint8_t css_computed_background_repeats(
+		const css_computed_style *style,
+		lwc_string **text);
+
 uint8_t css_computed_color(
 		const css_computed_style *style,
 		css_color *color);
@@ -251,6 +352,19 @@ uint8_t css_computed_list_style_image(
 uint8_t css_computed_quotes(
 		const css_computed_style *style,
 		lwc_string ***quotes);
+
+/**
+ * Get an inset the way it was given, without what the position makes of it.
+ *
+ * \param style   The style
+ * \param side    0 for top, 1 for right, 2 for bottom, 3 for left
+ * \param length  Updated to the length
+ * \param unit    Updated to its unit
+ * \return CSS_TOP_AUTO or CSS_TOP_SET, which are the same for all sides
+ */
+uint8_t css_computed_inset(
+		const css_computed_style *style, int side,
+		css_fixed *length, css_unit *unit);
 
 uint8_t css_computed_top(
 		const css_computed_style *style,
@@ -319,9 +433,6 @@ uint8_t css_computed_margin_left(
 		const css_computed_style *style,
 		css_fixed *length, css_unit *unit);
 
-uint8_t css_computed_background_attachment(
-		const css_computed_style *style);
-
 uint8_t css_computed_border_collapse(
 		const css_computed_style *style);
 
@@ -373,12 +484,46 @@ uint8_t css_computed_float(
 uint8_t css_computed_writing_mode(
 		const css_computed_style *style);
 
+/**
+ * Get the physical sides of a writing mode.
+ *
+ * \param mode  Writing mode
+ * \param rtl   Whether the inline direction is right to left
+ * \param side  Updated to the side that is the start of the lines, the end of
+ *              each line, the end of the lines and the start of each line.
+ *              Sides are counted from 0: top, right, bottom, left.
+ */
+void css_writing_mode_sides(uint8_t mode, bool rtl, unsigned char side[4]);
+
+/**
+ * Make a style with other sides, for the layout of vertical text.
+ *
+ * \param style   Computed style
+ * \param from    For each side of the result, the side of the style that is
+ *                there
+ * \param result  Updated to the new style, owned by the client. It is not
+ *                shared with other styles that are the same.
+ * \return CSS_OK on success, appropriate error otherwise
+ */
+css_error css_computed_style_turn(const css_computed_style *style,
+		const unsigned char from[4], css_computed_style **result);
+
 uint8_t css_computed_font_style(
 		const css_computed_style *style);
 
+/**
+ * Whether the style leaves the least width or height of an item to the layout.
+ */
+bool css_computed_min_is_auto(const css_computed_style *style, bool height);
 uint8_t css_computed_min_height(
 		const css_computed_style *style,
 		css_fixed *length, css_unit *unit);
+
+/**
+ * Whether top, right, bottom, left, min-width or min-height was auto before
+ * it was replaced by the value it stands for. False for other properties.
+ */
+bool css_computed_is_auto(const css_computed_style *style, const char *name);
 
 uint8_t css_computed_min_width(
 		const css_computed_style *style,
@@ -412,6 +557,27 @@ uint8_t css_computed_overflow_x(
 uint8_t css_computed_overflow_y(
 		const css_computed_style *style);
 
+/** Kinds of containment */
+enum {
+	CSS_CONTAINS_SIZE = 1,
+	CSS_CONTAINS_INLINE_SIZE = 2,
+	CSS_CONTAINS_LAYOUT = 4,
+	CSS_CONTAINS_STYLE = 8,
+	CSS_CONTAINS_PAINT = 16
+};
+
+/** Get the kinds of containment that contain and content-visibility give. */
+uint32_t css_computed_containment(
+		const css_computed_style *style);
+
+/** Get overflow without what contain makes of it. */
+uint8_t css_computed_own_overflow_x(
+		const css_computed_style *style);
+
+/** Get overflow without what contain makes of it. */
+uint8_t css_computed_own_overflow_y(
+		const css_computed_style *style);
+
 uint8_t css_computed_position(
 		const css_computed_style *style);
 
@@ -433,6 +599,12 @@ uint8_t css_computed_text_transform(
 uint8_t css_computed_text_indent(
 		const css_computed_style *style,
 		css_fixed *length, css_unit *unit);
+
+uint8_t css_computed_white_space_collapse(
+		const css_computed_style *style);
+
+uint8_t css_computed_text_wrap_mode(
+		const css_computed_style *style);
 
 uint8_t css_computed_white_space(
 		const css_computed_style *style);
@@ -512,7 +684,50 @@ uint8_t css_computed_border_bottom_style(
 uint8_t css_computed_border_left_style(
 		const css_computed_style *style);
 
-uint8_t css_computed_font_weight(
+/** Get the weight of the font, from 1 to 1000. */
+css_fixed css_computed_font_weight(
+		const css_computed_style *style);
+
+/** Properties of fonts that are kept as text */
+enum css_font_text {
+	CSS_FONT_TEXT_KERNING,
+	CSS_FONT_TEXT_FEATURES,
+	CSS_FONT_TEXT_AXES,
+	CSS_FONT_TEXT_OPTICAL,
+	CSS_FONT_TEXT_LIGATURES,
+	CSS_FONT_TEXT_CAPS,
+	CSS_FONT_TEXT_ALTERNATES,
+	CSS_FONT_TEXT_NUMERIC,
+	CSS_FONT_TEXT_EAST_ASIAN,
+	CSS_FONT_TEXT_POSITION,
+	CSS_FONT_TEXT_EMOJI,
+	CSS_FONT_TEXT_STRETCH,
+	CSS_FONT_TEXT_ADJUST,
+	CSS_FONT_TEXT_SYSTEM,
+	CSS_FONT_TEXT_BOLD,
+	CSS_FONT_TEXT_SLANT,
+	CSS_FONT_TEXT_SMALL,
+	CSS_FONT_TEXT_RAISED,
+	CSS_FONT_TEXT_LANGUAGE,
+	CSS_FONT_TEXT_COUNT
+};
+
+/**
+ * Get the properties of the font that are kept as text, all at once.
+ *
+ * \param style  The style
+ * \param texts  Updated to the values, NULL for initial ones
+ * \return whether one of them is not NULL
+ */
+bool css_computed_font_texts(const css_computed_style *style,
+		lwc_string *texts[CSS_FONT_TEXT_COUNT]);
+
+/** Get the slant of an oblique font in degrees, 0 for other styles. */
+css_fixed css_computed_font_angle(
+		const css_computed_style *style);
+
+/** Get the string or the name of a list-style-type, or NULL. */
+lwc_string *css_computed_list_style_text(
 		const css_computed_style *style);
 
 uint8_t css_computed_list_style_type(
@@ -557,6 +772,258 @@ uint8_t css_computed_align_content(
 		const css_computed_style *style);
 
 uint8_t css_computed_align_items(
+		const css_computed_style *style);
+
+uint8_t css_computed_justify_items(
+		const css_computed_style *style);
+
+uint8_t css_computed_justify_self(
+		const css_computed_style *style);
+
+/*
+ * The values of these properties are text in its usual form. NULL stands for
+ * the initial value.
+ */
+lwc_string *css_computed_grid_template_columns(
+		const css_computed_style *style);
+lwc_string *css_computed_grid_template_rows(
+		const css_computed_style *style);
+lwc_string *css_computed_grid_template_areas(
+		const css_computed_style *style);
+lwc_string *css_computed_grid_auto_columns(
+		const css_computed_style *style);
+lwc_string *css_computed_grid_auto_rows(
+		const css_computed_style *style);
+lwc_string *css_computed_grid_auto_flow(
+		const css_computed_style *style);
+lwc_string *css_computed_grid_column_start(
+		const css_computed_style *style);
+lwc_string *css_computed_grid_column_end(
+		const css_computed_style *style);
+lwc_string *css_computed_grid_row_start(
+		const css_computed_style *style);
+lwc_string *css_computed_grid_row_end(
+		const css_computed_style *style);
+lwc_string *css_computed_transform(
+		const css_computed_style *style);
+lwc_string *css_computed_transform_origin(
+		const css_computed_style *style);
+lwc_string *css_computed_translate(
+		const css_computed_style *style);
+lwc_string *css_computed_rotate(
+		const css_computed_style *style);
+lwc_string *css_computed_scale(
+		const css_computed_style *style);
+lwc_string *css_computed_aspect_ratio(
+		const css_computed_style *style);
+lwc_string *css_computed_object_fit(
+		const css_computed_style *style);
+lwc_string *css_computed_object_position(
+		const css_computed_style *style);
+lwc_string *css_computed_text_overflow(
+		const css_computed_style *style);
+lwc_string *css_computed_overflow_wrap(
+		const css_computed_style *style);
+lwc_string *css_computed_word_break(
+		const css_computed_style *style);
+lwc_string *css_computed_pointer_events(
+		const css_computed_style *style);
+lwc_string *css_computed_mix_blend_mode(
+		const css_computed_style *style);
+lwc_string *css_computed_isolation(
+		const css_computed_style *style);
+lwc_string *css_computed_appearance(
+		const css_computed_style *style);
+lwc_string *css_computed_line_clamp(
+		const css_computed_style *style);
+lwc_string *css_computed_text_orientation(
+		const css_computed_style *style);
+lwc_string *css_computed_scrollbar_width(
+		const css_computed_style *style);
+lwc_string *css_computed_clip_path(
+		const css_computed_style *style);
+lwc_string *css_computed_filter(
+		const css_computed_style *style);
+lwc_string *css_computed_backdrop_filter(
+		const css_computed_style *style);
+lwc_string *css_computed_mask_origin(
+		const css_computed_style *style);
+lwc_string *css_computed_mask_clip(
+		const css_computed_style *style);
+lwc_string *css_computed_mask_mode(
+		const css_computed_style *style);
+lwc_string *css_computed_will_change(
+		const css_computed_style *style);
+lwc_string *css_computed_mask_composite(
+		const css_computed_style *style);
+lwc_string *css_computed_background_blend_mode(
+		const css_computed_style *style);
+lwc_string *css_computed_text_fill_color(
+		const css_computed_style *style);
+lwc_string *css_computed_mask_image(
+		const css_computed_style *style);
+lwc_string *css_computed_mask_position(
+		const css_computed_style *style);
+lwc_string *css_computed_mask_size(
+		const css_computed_style *style);
+lwc_string *css_computed_mask_repeat(
+		const css_computed_style *style);
+lwc_string *css_computed_container_name(
+		const css_computed_style *style);
+lwc_string *css_computed_container_type(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_align_last(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_justify(
+		const css_computed_style *style);
+
+lwc_string *css_computed_tab_size(
+		const css_computed_style *style);
+
+lwc_string *css_computed_line_break(
+		const css_computed_style *style);
+
+lwc_string *css_computed_hyphens(
+		const css_computed_style *style);
+
+lwc_string *css_computed_hyphenate_character(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_wrap_style(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_indent_lines(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_decoration_style(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_decoration_color(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_decoration_thickness(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_decoration_skip_ink(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_shadow(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_decoration_inset(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_underline_offset(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_underline_position(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_emphasis_style(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_emphasis_color(
+		const css_computed_style *style);
+
+lwc_string *css_computed_text_emphasis_position(
+		const css_computed_style *style);
+lwc_string *css_computed_contain(
+		const css_computed_style *style);
+lwc_string *css_computed_contain_intrinsic_width(
+		const css_computed_style *style);
+lwc_string *css_computed_contain_intrinsic_height(
+		const css_computed_style *style);
+lwc_string *css_computed_scroll_behavior(
+		const css_computed_style *style);
+lwc_string *css_computed_scroll_margin_top(
+		const css_computed_style *style);
+lwc_string *css_computed_scroll_margin_right(
+		const css_computed_style *style);
+lwc_string *css_computed_scroll_margin_bottom(
+		const css_computed_style *style);
+lwc_string *css_computed_scroll_margin_left(
+		const css_computed_style *style);
+lwc_string *css_computed_scroll_padding_top(
+		const css_computed_style *style);
+lwc_string *css_computed_scroll_padding_right(
+		const css_computed_style *style);
+lwc_string *css_computed_scroll_padding_bottom(
+		const css_computed_style *style);
+lwc_string *css_computed_scroll_padding_left(
+		const css_computed_style *style);
+lwc_string *css_computed_perspective(
+		const css_computed_style *style);
+lwc_string *css_computed_perspective_origin(
+		const css_computed_style *style);
+lwc_string *css_computed_backface_visibility(
+		const css_computed_style *style);
+lwc_string *css_computed_transform_style(
+		const css_computed_style *style);
+lwc_string *css_computed_transform_box(
+		const css_computed_style *style);
+lwc_string *css_computed_scrollbar_gutter(
+		const css_computed_style *style);
+lwc_string *css_computed_overflow_clip_margin(
+		const css_computed_style *style);
+lwc_string *css_computed_caret_color(
+		const css_computed_style *style);
+lwc_string *css_computed_image_orientation(
+		const css_computed_style *style);
+lwc_string *css_computed_user_select(
+		const css_computed_style *style);
+lwc_string *css_computed_resize(
+		const css_computed_style *style);
+lwc_string *css_computed_content_visibility(
+		const css_computed_style *style);
+lwc_string *css_computed_text_box_trim(
+		const css_computed_style *style);
+lwc_string *css_computed_text_box_edge(
+		const css_computed_style *style);
+
+/** Get CSS_ALIGN_SAFE, CSS_ALIGN_UNSAFE or 0 for an alignment property. */
+uint8_t css_computed_align_overflow(const css_computed_style *style,
+		enum css_properties_e property);
+lwc_string *css_computed_font_kerning(
+		const css_computed_style *style);
+lwc_string *css_computed_font_feature_settings(
+		const css_computed_style *style);
+lwc_string *css_computed_font_variation_settings(
+		const css_computed_style *style);
+lwc_string *css_computed_font_optical_sizing(
+		const css_computed_style *style);
+lwc_string *css_computed_font_variant_ligatures(
+		const css_computed_style *style);
+lwc_string *css_computed_font_variant_caps(
+		const css_computed_style *style);
+lwc_string *css_computed_font_variant_alternates(
+		const css_computed_style *style);
+lwc_string *css_computed_font_variant_numeric(
+		const css_computed_style *style);
+lwc_string *css_computed_font_variant_east_asian(
+		const css_computed_style *style);
+lwc_string *css_computed_font_variant_position(
+		const css_computed_style *style);
+lwc_string *css_computed_font_variant_emoji(
+		const css_computed_style *style);
+lwc_string *css_computed_font_stretch(
+		const css_computed_style *style);
+lwc_string *css_computed_font_size_adjust(
+		const css_computed_style *style);
+lwc_string *css_computed_font_language_override(
+		const css_computed_style *style);
+lwc_string *css_computed_font_palette(
+		const css_computed_style *style);
+lwc_string *css_computed_font_synthesis_weight(
+		const css_computed_style *style);
+lwc_string *css_computed_font_synthesis_style(
+		const css_computed_style *style);
+lwc_string *css_computed_font_synthesis_small_caps(
+		const css_computed_style *style);
+lwc_string *css_computed_font_synthesis_position(
+		const css_computed_style *style);
+lwc_string *css_computed_content_language(
 		const css_computed_style *style);
 
 uint8_t css_computed_align_self(

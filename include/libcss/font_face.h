@@ -70,7 +70,37 @@ css_font_face_location_type css_font_face_src_location_type(
 css_font_face_format css_font_face_src_format(const css_font_face_src *src);
 
 uint8_t css_font_face_font_style(const css_font_face *font_face);
-uint8_t css_font_face_font_weight(const css_font_face *font_face);
+
+/** What a font face says about its font. */
+typedef struct css_font_face_details {
+	css_fixed weights[2];	/**< Smallest and largest weight */
+	css_fixed widths[2];	/**< Smallest and largest width in percent */
+	css_fixed angles[2];	/**< Smallest and largest angle if oblique */
+	css_fixed size_adjust;	/**< Size of the letters in percent */
+	css_fixed ascent;	/**< Ascent in percent, or less than 0 */
+	css_fixed descent;	/**< Descent in percent, or less than 0 */
+	css_fixed line_gap;	/**< Line gap in percent, or less than 0 */
+	bool weights_set;	/**< The weights are not the initial ones */
+	bool widths_set;	/**< The widths are not the initial ones */
+	bool slant_set;		/**< The slant is not the initial one */
+	lwc_string *features;	/**< Feature settings, or NULL */
+	lwc_string *axes;	/**< Variation settings, or NULL */
+	lwc_string *language;	/**< Language override, or NULL */
+} css_font_face_details;
+
+/** Get what a font face says about its font. */
+const css_font_face_details *css_font_face_get_details(
+		const css_font_face *font_face);
+
+/**
+ * Get the characters that a font is for.
+ *
+ * \param font_face  The font-face
+ * \param count      Updated to the number of ranges
+ * \return the first and last character of each range, or NULL for all
+ */
+const uint32_t *css_font_face_ranges(const css_font_face *font_face,
+		uint32_t *count);
 
 #ifdef __cplusplus
 }

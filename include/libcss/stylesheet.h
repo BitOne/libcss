@@ -15,6 +15,7 @@ extern "C"
 
 #include <libcss/errors.h>
 #include <libcss/types.h>
+#include <libcss/unit.h>
 #include <libcss/properties.h>
 
 /**
@@ -63,7 +64,7 @@ typedef css_error (*css_color_resolution_fn)(void *pw,
 typedef struct css_system_font {
 	enum css_font_style_e style;
 	enum css_font_variant_e variant;
-	enum css_font_weight_e weight;
+	css_fixed weight;
 	struct {
 		css_fixed size;
 		css_unit unit;
@@ -137,6 +138,74 @@ typedef struct css_stylesheet_params {
 
 css_error css_stylesheet_create(const css_stylesheet_params *params,
 		css_stylesheet **stylesheet);
+/**
+ * Add declarations that come after those of an inline style.
+ *
+ * \param sheet  The inline style
+ * \param more   Inline styles or NULL for the element, for ::before and for
+ *               ::after. The sheet owns them from now on.
+ */
+void css_stylesheet_add_inline(css_stylesheet *sheet,
+		css_stylesheet *const more[3]);
+/**
+ * Evaluate a condition of the \@supports rule.
+ *
+ * \param sheet      Sheet with the settings for parsing
+ * \param condition  The condition
+ * \param len        Length of the condition
+ * \return Whether the condition is valid and true
+ */
+bool css_stylesheet_supports(css_stylesheet *sheet, const char *condition,
+		size_t len);
+/**
+ * Check the types of a custom property and a value for it.
+ *
+ * \param sheet       Sheet with the settings for parsing
+ * \param syntax      The types, as in the \@property rule
+ * \param syntax_len  Length of the types
+ * \param value       Initial value, or NULL
+ * \param value_len   Length of the value
+ * \return CSS_OK, CSS_INVALID for wrong types, CSS_BADPARM for a wrong value
+ */
+css_error css_stylesheet_check_type(css_stylesheet *sheet, const char *syntax,
+		size_t syntax_len, const char *value, size_t value_len);
+/**
+ * Test if a text can be the value of a custom property.
+ *
+ * \param value  The text
+ * \param len    Length of the text
+ * \return Whether brackets and references are right
+ */
+bool css_stylesheet_valid_value(const char *value, size_t len);
+
+/**
+ * Compute a length that is not in a style, such as in the sizes attribute.
+ *
+ * \param sheet  Sheet with the settings for parsing
+ * \param text   The length, which can be an expression
+ * \param len    Length of the text
+ * \param ctx    Length conversion context
+ * \param px     Updated to the length in CSS pixels
+ * \return Whether the text is a length without a percentage
+ */
+bool css_stylesheet_length(css_stylesheet *sheet, const char *text, size_t len,
+		const css_unit_ctx *ctx, css_fixed *px);
+
+/**
+ * Test a media query that is not in a style sheet.
+ *
+ * \param text   The query
+ * \param len    Length of the text
+ * \param ctx    Length conversion context
+ * \param media  The medium
+ * \return Whether the query matches
+ */
+bool css_media_matches(const char *text, size_t len, const css_unit_ctx *ctx,
+		const css_media *media);
+
+/** Tell if a text is a media query that is written correctly. */
+bool css_media_is_valid(const char *text, size_t len);
+
 css_error css_stylesheet_destroy(css_stylesheet *sheet);
 
 css_error css_stylesheet_append_data(css_stylesheet *sheet,

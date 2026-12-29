@@ -39,9 +39,11 @@ css_error css__cascade_line_height(uint32_t opv, css_style *style,
 			value = CSS_LINE_HEIGHT_NORMAL;
 			break;
 		case LINE_HEIGHT_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			css__read_calc(style, &val, &unit);
+			value = unit == UNIT_CALC_NUMBER ?
+					CSS_LINE_HEIGHT_NUMBER :
+					CSS_LINE_HEIGHT_DIMENSION;
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;

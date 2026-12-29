@@ -7,6 +7,7 @@
 
 #include <assert.h>
 #include <string.h>
+#include <strings.h>
 
 #include "bytecode/bytecode.h"
 #include "bytecode/opcodes.h"
@@ -84,6 +85,49 @@ static css_code_t font_family_value(css_language *c, const css_token *token, boo
 	return first ? buildOPV(CSS_PROP_FONT_FAMILY, 0, value) : value;
 }
 
+/** Tell if a name without quotes is a keyword of all properties. */
+static bool is_wide_keyword(lwc_string *name)
+{
+	static const char *const words[] = { "inherit", "initial", "unset",
+		"revert", "revert-layer", "revert-rule", "default" };
+	size_t length = lwc_string_length(name), i;
+
+	for (i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+		if (strlen(words[i]) == length && strncasecmp(words[i],
+				lwc_string_data(name), length) == 0)
+			return true;
+	return false;
+}
+
+/** Tell if a list of family names is one string or some words each. */
+static bool are_families(css_language *c, const parserutils_vector *vector,
+		int32_t ctx)
+{
+	const css_token *token, *first;
+	int count;
+
+	do {
+		consumeWhitespace(vector, &ctx);
+		first = parserutils_vector_iterate(vector, &ctx);
+		if (first == NULL || (first->type != CSS_TOKEN_IDENT &&
+				first->type != CSS_TOKEN_STRING))
+			return false;
+		for (count = 1; ; count++) {
+			consumeWhitespace(vector, &ctx);
+			token = parserutils_vector_iterate(vector, &ctx);
+			if (token == NULL || token->type != CSS_TOKEN_IDENT ||
+					first->type != CSS_TOKEN_IDENT)
+				break;
+		}
+		if (first->type == CSS_TOKEN_IDENT && (count == 1 ?
+				is_wide_keyword(first->idata) :
+				font_family_reserved(c, first)))
+			return false;
+	} while (token != NULL && tokenIsChar(token, ','));
+
+	return token == NULL || tokenIsChar(token, '!');
+}
+
 /**
  * Parse font-family
  *
@@ -153,6 +197,8 @@ css_error css__parse_font_family(css_language *c,
 
 	} else {
 		*ctx = orig_ctx;
+		if (are_families(c, vector, orig_ctx) == false)
+			return CSS_INVALID;
 
 		error = css__comma_list_to_style(c, vector, ctx,
 				font_family_reserved, font_family_value,

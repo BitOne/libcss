@@ -44,6 +44,15 @@ css_error css__cascade_text_align(uint32_t opv, css_style *style,
 		case TEXT_ALIGN_LIBCSS_RIGHT:
 			value = CSS_TEXT_ALIGN_LIBCSS_RIGHT;
 			break;
+		case TEXT_ALIGN_START:
+			value = CSS_TEXT_ALIGN_DEFAULT;
+			break;
+		case TEXT_ALIGN_END:
+			value = CSS_TEXT_ALIGN_END;
+			break;
+		case TEXT_ALIGN_MATCH_PARENT:
+			value = CSS_TEXT_ALIGN_MATCH_PARENT;
+			break;
 		}
 	}
 
@@ -96,6 +105,17 @@ css_error css__compose_text_align(const css_computed_style *parent,
 			type = CSS_TEXT_ALIGN_DEFAULT;
 		}
 
+		return set_text_align(result, type);
+	}
+
+	if (type == CSS_TEXT_ALIGN_MATCH_PARENT) {
+		bool rtl = get_direction(parent) == CSS_DIRECTION_RTL;
+
+		type = get_text_align(parent);
+		if (type == CSS_TEXT_ALIGN_DEFAULT)
+			type = rtl ? CSS_TEXT_ALIGN_RIGHT : CSS_TEXT_ALIGN_LEFT;
+		else if (type == CSS_TEXT_ALIGN_END)
+			type = rtl ? CSS_TEXT_ALIGN_LEFT : CSS_TEXT_ALIGN_RIGHT;
 		return set_text_align(result, type);
 	}
 

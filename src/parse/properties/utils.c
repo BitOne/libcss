@@ -13,7 +13,10 @@
 #include "bytecode/bytecode.h"
 #include "bytecode/opcodes.h"
 #include "parse/properties/properties.h"
+#include "parse/colour.h"
 #include "parse/properties/utils.h"
+#include "parse/math.h"
+#include "select/calc.h"
 #include "utils/parserutilserror.h"
 
 
@@ -35,6 +38,20 @@ css_error css__parse_list_style_type_value(css_language *c, const css_token *ide
 	 *	  none)
 	 */
 	#define MAP_ENTRIES 52
+	static const struct {
+		const char *name;
+		int value;
+	} others[] = {
+		{ "disclosure-open", LIST_STYLE_TYPE_DISCLOSURE_OPEN },
+		{ "disclosure-closed", LIST_STYLE_TYPE_DISCLOSURE_CLOSED },
+		{ "simp-chinese-informal",
+				LIST_STYLE_TYPE_SIMP_CHINESE_INFORMAL },
+		{ "simp-chinese-formal", LIST_STYLE_TYPE_SIMP_CHINESE_FORMAL },
+		{ "trad-chinese-informal",
+				LIST_STYLE_TYPE_TRAD_CHINESE_INFORMAL },
+		{ "trad-chinese-formal", LIST_STYLE_TYPE_TRAD_CHINESE_FORMAL },
+		{ "cjk-ideographic", LIST_STYLE_TYPE_TRAD_CHINESE_INFORMAL }
+	};
 	bool match;
 	int midx;
 	const struct {
@@ -101,6 +118,17 @@ css_error css__parse_list_style_type_value(css_language *c, const css_token *ide
 				c->strings[mapping[midx].stringid],
 				&match) == lwc_error_ok && match)) {
 			*value = mapping[midx].value;
+			return CSS_OK;
+		}
+	}
+
+	for (midx = 0; midx < (int) (sizeof(others) / sizeof(*others)); midx++) {
+		if (lwc_string_length(ident->idata) ==
+				strlen(others[midx].name) &&
+				strncasecmp(lwc_string_data(ident->idata),
+				others[midx].name,
+				strlen(others[midx].name)) == 0) {
+			*value = others[midx].value;
 			return CSS_OK;
 		}
 	}
@@ -263,661 +291,82 @@ css__parse_border_side_cleanup:
 	return error;
 }
 
-/**
- * Convert Hue Saturation Lightness value to RGB.
- *
- * \param[in]  hue Hue in degrees 0..360
- * \param[in]  sat Saturation value in percent 0..100
- * \param[in]  lit Lightness value in percent 0..100
- * \param[out] r   red component (0..25500)
- * \param[out] g   green component (0..25500)
- * \param[out] b   blue component (0..25500)
- */
-static void HSL_to_RGB_fixed(
-		css_fixed hue, css_fixed sat, css_fixed lit,
-		css_fixed *r, css_fixed *g, css_fixed *b)
+/** Find a colour by its name for css__read_colour(). */
+static bool find_colour(void *pw, const char *name, size_t length,
+		uint32_t *colour)
 {
-	css_fixed min_rgb, max_rgb, chroma;
-	css_fixed relative_hue, scaled_hue, mid1, mid2;
-	int sextant;
+	lwc_string *string;
+	css_error error;
 
-#define ORGB(R, G, B) \
-	*r = FMUL((R), F_255); \
-	*g = FMUL((G), F_255); \
-	*b = FMUL((B), F_255)
-
-	/* If saturation is zero there is no hue and r = g = b = lit */
-	if (sat == INTTOFIX(0)) {
-		ORGB(lit, lit, lit);
-		return;
-	}
-
-	/* Compute max(r,g,b) */
-	if (lit <= INTTOFIX(50)) {
-		max_rgb = FDIV(FMUL(lit, FADD(sat, F_100)), F_100);
-	} else {
-		max_rgb = FDIV(FSUB(FMUL(FADD(lit, sat), F_100), FMUL(lit, sat)), F_100);
-	}
-
-	/* Compute min(r,g,b) */
-	min_rgb = FSUB(FMUL(lit, INTTOFIX(2)), max_rgb);
-
-	/* We know that the value of at least one of the components is
-	 * max(r,g,b) and that the value of at least one of the other
-	 * components is min(r,g,b).
-	 *
-	 * We can determine which components have these values by
-	 * considering which the sextant of the hexcone the hue lies
-	 * in:
-	 *
-	 * Sextant:	max(r,g,b):	min(r,g,b):
-	 *
-	 * 0		r		b
-	 * 1		g		b
-	 * 2		g		r
-	 * 3		b		r
-	 * 4		b		g
-	 * 5		r		g
-	 *
-	 * Thus, we need only compute the value of the third component
-	 */
-
-	/* Chroma is the difference between min and max */
-	chroma = FSUB(max_rgb, min_rgb);
-
-	/* Compute which sextant the hue lies in (truncates result) */
-	hue = FDIV(FMUL(hue, INTTOFIX(6)), F_360);
-	sextant = FIXTOINT(hue);
-
-	/* Compute offset of hue from start of sextant */
-	relative_hue = FSUB(hue, INTTOFIX(sextant));
-
-	/* Scale offset by chroma */
-	scaled_hue = FMUL(relative_hue, chroma);
-
-	/* Compute potential values of the third colour component */
-	mid1 = FADD(min_rgb, scaled_hue);
-	mid2 = FSUB(max_rgb, scaled_hue);
-
-	/* Populate result */
-	switch (sextant) {
-	case 0: ORGB(max_rgb,   mid1,      min_rgb); break;
-	case 1: ORGB(mid2,      max_rgb,   min_rgb); break;
-	case 2: ORGB(min_rgb,   max_rgb,   mid1); break;
-	case 3: ORGB(min_rgb,   mid2,      max_rgb); break;
-	case 4: ORGB(mid1,      min_rgb,   max_rgb); break;
-	case 5: ORGB(max_rgb,   min_rgb,   mid2); break;
-	}
-
-#undef ORGB
+	if (lwc_intern_string(name, length, &string) != lwc_error_ok)
+		return false;
+	error = css__parse_named_colour(pw, string, colour);
+	lwc_string_unref(string);
+	return error == CSS_OK;
 }
 
 /**
- * Convert Hue Saturation Lightness value to RGB.
- *
- * \param hue Hue in degrees 0..360
- * \param sat Saturation value in percent 0..100
- * \param lit Lightness value in percent 0..100
- * \param r red component
- * \param g green component
- * \param b blue component
- */
-static void HSL_to_RGB(
-		css_fixed hue, css_fixed sat, css_fixed lit,
-		uint8_t *r, uint8_t *g, uint8_t *b)
-{
-	css_fixed rf, gf, bf;
-
-	HSL_to_RGB_fixed(hue, sat, lit, &rf, &gf, &bf);
-
-	*r = FIXTOINT(FDIV(rf, F_100));
-	*g = FIXTOINT(FDIV(gf, F_100));
-	*b = FIXTOINT(FDIV(bf, F_100));
-}
-
-/**
- * Convert Hue Saturation Lightness value to RGB.
- *
- * \param hue   Hue in degrees 0..360
- * \param white Whiteness value in percent 0..100
- * \param black Blackness value in percent 0..100
- * \param r     red component
- * \param g     green component
- * \param b     blue component
- */
-static void HWB_to_RGB(
-		css_fixed hue, css_fixed white, css_fixed black,
-		uint8_t *r, uint8_t *g, uint8_t *b)
-{
-	if (FADD(white, black) >= F_100) {
-		css_fixed grey = (FDIV(FMUL(white, F_255), FADD(white, black)));
-		uint8_t grey_int = FIXTOINT(grey);
-
-		*r = grey_int;
-		*g = grey_int;
-		*b = grey_int;
-	} else {
-		css_fixed rf, gf, bf; // 0..25500
-		css_fixed val = FSUB(F_100, FADD(white, black)); // 0..100
-
-		HSL_to_RGB_fixed(hue, INTTOFIX(100), INTTOFIX(50),
-				&rf, &gf, &bf);
-
-		*r = FIXTOINT(FDIV(FADD(FMUL(FDIV(rf, F_100), val), FMUL(white, F_255)), F_100));
-		*g = FIXTOINT(FDIV(FADD(FMUL(FDIV(gf, F_100), val), FMUL(white, F_255)), F_100));
-		*b = FIXTOINT(FDIV(FADD(FMUL(FDIV(bf, F_100), val), FMUL(white, F_255)), F_100));
-	}
-}
-
-/**
- * Parse a RGB(A) colour specifier
- *
- * It's up to the caller to reset the ctx if this fails.
+ * Parse a colour that is a function.
  *
  * \param c       Parsing context
  * \param vector  Vector of tokens to process
- * \param ctx     Pointer to vector iteration context
- * \param result  Pointer to location to receive result (AARRGGBB)
- * \return true on success, false on error.
+ * \param ctx     Place after the name of the function, updated
+ * \param token   The name of the function
+ * \param value   Updated to the kind of colour
+ * \param result  Updated to the colour
+ * \return CSS_OK on success, CSS_INVALID if it is not a colour
  */
-static bool parse_rgb(
-		css_language *c,
-		const parserutils_vector *vector,
-		int32_t *ctx,
-		uint32_t *result)
+static css_error parse_colour_function(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		const css_token *token, uint16_t *value, uint32_t *result)
 {
-	const css_token *token;
-	css_token_type valid = CSS_TOKEN_NUMBER;
-	uint8_t r = 0, g = 0, b = 0, a = 0xff;
-	uint8_t *components[4] = { &r, &g, &b, &a };
-	bool legacy = false;
-	bool had_none = false;
+	char text[1024];
+	size_t length = 0, size;
+	bool value_before = false;
+	int depth = 0;
 
-	for (int i = 0; i < 4; i++) {
-		uint8_t *component;
-		css_fixed num;
-		size_t consumed = 0;
-		int32_t intval;
-		bool int_only;
-		bool match;
-
-		component = components[i];
-
-		consumeWhitespace(vector, ctx);
-
-		token = parserutils_vector_peek(vector, *ctx);
-		if (token == NULL) {
-			return false;
-		} else if (!legacy && token->type == CSS_TOKEN_IDENT &&
-			   lwc_string_caseless_isequal(
-				token->idata, c->strings[NONE],
-				&match) == lwc_error_ok && match) {
-			had_none = true;
-		} else {
-			if (token->type != CSS_TOKEN_NUMBER &&
-			    token->type != CSS_TOKEN_PERCENTAGE) {
-				return false;
-			}
-
-			if (i == 0) {
-				valid = token->type;
-			} else if (legacy && i < 3 && token->type != valid) {
-				return false;
-			} else {
-				valid = token->type;
-			}
-
-			/* The alpha channel may be a float */
-			if (i < 3) {
-				int_only = (valid == CSS_TOKEN_NUMBER);
-			} else {
-				int_only = false;
-			}
-
-			num = css__number_from_lwc_string(token->idata,
-					int_only, &consumed);
-			if (consumed != lwc_string_length(token->idata)) {
-				return false;
-			}
-
-			if (valid == CSS_TOKEN_NUMBER) {
-				if (i == 3) {
-					/* alpha channel */
-					intval = FIXTOINT(FMUL(num, F_255));
-				} else {
-					/* colour channels */
-					intval = FIXTOINT(num);
-				}
-			} else {
-				intval = FIXTOINT(
-					FDIV(FMUL(num, F_255), F_100));
-			}
-
-			if (intval > 255) {
-				*component = 255;
-			} else if (intval < 0) {
-				*component = 0;
-			} else {
-				*component = intval;
-			}
+	for (; token != NULL; token = parserutils_vector_iterate(vector,
+			ctx)) {
+		if (token->type == CSS_TOKEN_S) {
+			text[length++] = ' ';
+		} else if (token->idata != NULL) {
+			size = lwc_string_length(token->idata);
+			if (length + size + 5 > sizeof(text))
+				return CSS_INVALID;
+			if (value_before && token->type != CSS_TOKEN_CHAR)
+				text[length++] = ' ';
+			value_before = token->type != CSS_TOKEN_CHAR &&
+					token->type != CSS_TOKEN_FUNCTION;
+			if (token->type == CSS_TOKEN_HASH)
+				text[length++] = '#';
+			memcpy(text + length, lwc_string_data(token->idata),
+					size);
+			length += size;
+			if (token->type == CSS_TOKEN_PERCENTAGE)
+				text[length++] = '%';
+			if (token->type == CSS_TOKEN_FUNCTION)
+				text[length++] = '(';
 		}
-
-		parserutils_vector_iterate(vector, ctx);
-
-		consumeWhitespace(vector, ctx);
-
-		token = parserutils_vector_peek(vector, *ctx);
-		if (token == NULL) {
-			return false;
-		}
-
-		if (i == 0 && tokenIsChar(token, ',') && !had_none) {
-			legacy = true;
-		}
-
-		if (i >= 2 && tokenIsChar(token, ')')) {
-			parserutils_vector_iterate(vector, ctx);
+		if (length + 5 > sizeof(text))
+			return CSS_INVALID;
+		if (token->type == CSS_TOKEN_FUNCTION ||
+				tokenIsChar(token, '('))
+			depth++;
+		if (tokenIsChar(token, ')') && --depth == 0)
 			break;
-
-		} else if (legacy) {
-			if (!tokenIsChar(token, ',')) {
-				return false;
-			}
-			parserutils_vector_iterate(vector, ctx);
-
-		} else if (i == 2) {
-			if (!tokenIsChar(token, '/')) {
-				return false;
-			}
-			parserutils_vector_iterate(vector, ctx);
-		}
 	}
-
-	*result = ((unsigned)a << 24) | (r << 16) | (g << 8) | b;
-
-	return true;
-}
-
-/**
- * Parse a HSL(A) colour specifier (hue, saturation, lightness)
- *
- * It's up to the caller to reset the ctx if this fails.
- *
- * \param vector  Vector of tokens to process
- * \param ctx     Pointer to vector iteration context
- * \param result  Pointer to location to receive result (AARRGGBB)
- * \return true on success, false on error.
- */
-static bool parse_hsl(
-		const parserutils_vector *vector,
-		int32_t *ctx,
-		uint32_t *result)
-{
-	const css_token *token;
-	size_t consumed = 0;
-	css_fixed hue, sat, lit;
-	int32_t alpha = 255;
-	bool legacy = false;
-	css_error error;
-	uint8_t r = 0, g = 0, b = 0, a = 0xff;
-
-	/* hue is a number without a unit representing an
-	 * angle (0-360) degrees, or it can be an angle dimension.
-	 */
-	consumeWhitespace(vector, ctx);
-
-	token = parserutils_vector_iterate(vector, ctx);
-	if ((token == NULL) ||
-			(token->type != CSS_TOKEN_NUMBER &&
-			 token->type != CSS_TOKEN_DIMENSION)) {
-		return false;
-	}
-
-	hue = css__number_from_lwc_string(token->idata, false, &consumed);
-
-	switch (token->type) {
-	case CSS_TOKEN_NUMBER:
-		if (consumed != lwc_string_length(token->idata)) {
-			return false; /* failed to consume the whole string as a number */
-		}
-		break;
-	case CSS_TOKEN_DIMENSION: {
-		size_t len = lwc_string_length(token->idata);
-		const char *data = lwc_string_data(token->idata);
-		uint32_t unit = UNIT_DEG;
-
-		error = css__parse_unit_keyword(
-				data + consumed,
-				len - consumed,
-				&unit);
-		if (error != CSS_OK) {
-			return false;
-		}
-
-		switch (unit) {
-		case UNIT_DEG:
-			break;
-		case UNIT_RAD:
-			hue = FDIV(FMUL(hue, F_180), F_PI);
-			break;
-		case UNIT_GRAD:
-			hue = FMUL(hue, FLTTOFIX(0.9));
-			break;
-		case UNIT_TURN:
-			hue = FMUL(hue, F_360);
-			break;
-		default:
-			return false;
-		}
-	}
-		break;
+	while (depth-- > 0 && length < sizeof(text))
+		text[length++] = ')';
+	switch (css__read_colour(text, length, find_colour, c, result)) {
+	case COLOUR_WRONG:
+		return CSS_INVALID;
+	case COLOUR_CURRENT:
+		*value = COLOR_CURRENT_COLOR;
+		return CSS_OK;
 	default:
-		return false; /* unexpected token type */
+		*value = COLOR_SET;
+		return CSS_OK;
 	}
-
-	/* Normalise hue to the range [0, 360) */
-	while (hue < 0)
-		hue += F_360;
-	while (hue >= F_360)
-		hue -= F_360;
-
-	consumeWhitespace(vector, ctx);
-
-	token = parserutils_vector_peek(vector, *ctx);
-	if (token == NULL) {
-		return false;
-	}
-
-	if (tokenIsChar(token, ',')) {
-		parserutils_vector_iterate(vector, ctx);
-		consumeWhitespace(vector, ctx);
-		legacy = true;
-	}
-
-	/* saturation */
-	token = parserutils_vector_iterate(vector, ctx);
-	if (token == NULL)
-		return false;
-
-	if ((token->type != CSS_TOKEN_PERCENTAGE) &&
-	    (token->type != CSS_TOKEN_NUMBER || legacy)) {
-		return false;
-	}
-
-	sat = css__number_from_lwc_string(token->idata, false, &consumed);
-	if (consumed != lwc_string_length(token->idata)) {
-		/* failed to consume the whole string as a number */
-		return false;
-	}
-
-	/* Normalise saturation to the range [0, 100] */
-	if (sat < INTTOFIX(0))
-		sat = INTTOFIX(0);
-	else if (sat > INTTOFIX(100))
-		sat = INTTOFIX(100);
-
-	consumeWhitespace(vector, ctx);
-
-	if (legacy) {
-		token = parserutils_vector_iterate(vector, ctx);
-		if (token == NULL || !tokenIsChar(token, ',')) {
-			return false;
-		}
-
-		consumeWhitespace(vector, ctx);
-	}
-
-	/* lightness */
-	token = parserutils_vector_iterate(vector, ctx);
-	if (token == NULL)
-		return false;
-
-	if ((token->type != CSS_TOKEN_PERCENTAGE) &&
-	    (token->type != CSS_TOKEN_NUMBER || legacy)) {
-		return false;
-	}
-
-	lit = css__number_from_lwc_string(token->idata, false, &consumed);
-	if (consumed != lwc_string_length(token->idata)) {
-		/* failed to consume the whole string as a number */
-		return false;
-	}
-
-	/* Normalise lightness to the range [0, 100] */
-	if (lit < INTTOFIX(0))
-		lit = INTTOFIX(0);
-	else if (lit > INTTOFIX(100))
-		lit = INTTOFIX(100);
-
-	consumeWhitespace(vector, ctx);
-
-	token = parserutils_vector_iterate(vector, ctx);
-
-	if (( legacy && tokenIsChar(token, ',')) ||
-	    (!legacy && tokenIsChar(token, '/'))) {
-		consumeWhitespace(vector, ctx);
-
-		token = parserutils_vector_iterate(vector, ctx);
-		if ((token == NULL) ||
-				(token->type != CSS_TOKEN_NUMBER &&
-				 token->type != CSS_TOKEN_PERCENTAGE)) {
-			return false;
-		}
-
-		alpha = css__number_from_lwc_string(token->idata, false, &consumed);
-		if (consumed != lwc_string_length(token->idata)) {
-			/* failed to consume the whole string as a number */
-			return false;
-		}
-
-		if (token->type == CSS_TOKEN_NUMBER) {
-			alpha = FIXTOINT(FMUL(alpha, F_255));
-		} else {
-			alpha = FIXTOINT(FDIV(FMUL(alpha, F_255), F_100));
-		}
-
-		consumeWhitespace(vector, ctx);
-
-		token = parserutils_vector_iterate(vector, ctx);
-	}
-
-	if (!tokenIsChar(token, ')'))
-		return false;
-
-	/* have a valid HSV entry, convert to RGB */
-	HSL_to_RGB(hue, sat, lit, &r, &g, &b);
-
-	/* apply alpha */
-	if (alpha > 255) {
-		a = 255;
-	} else if (alpha < 0) {
-		a = 0;
-	} else {
-		a = alpha;
-	}
-
-	*result = ((unsigned)a << 24) | (r << 16) | (g << 8) | b;
-	return true;
-}
-
-/**
- * Parse a HWB colour specifier (hue, whiteness, blackness)
- *
- * It's up to the caller to reset the ctx if this fails.
- *
- * \param vector  Vector of tokens to process
- * \param ctx     Pointer to vector iteration context
- * \param result  Pointer to location to receive result (AARRGGBB)
- * \return true on success, false on error.
- */
-static bool parse_hwb(
-		const parserutils_vector *vector,
-		int32_t *ctx,
-		uint32_t *result)
-{
-	const css_token *token;
-	size_t consumed = 0;
-	css_fixed hue, white, black;
-	int32_t alpha = 255;
-	css_error error;
-	uint8_t r = 0, g = 0, b = 0, a = 0xff;
-
-	/* hue is a number without a unit representing an
-	 * angle (0-360) degrees, or it can be an angle dimension.
-	 */
-	consumeWhitespace(vector, ctx);
-
-	token = parserutils_vector_iterate(vector, ctx);
-	if ((token == NULL) ||
-			(token->type != CSS_TOKEN_NUMBER &&
-			 token->type != CSS_TOKEN_DIMENSION)) {
-		return false;
-	}
-
-	hue = css__number_from_lwc_string(token->idata, false, &consumed);
-
-	switch (token->type) {
-	case CSS_TOKEN_NUMBER:
-		if (consumed != lwc_string_length(token->idata)) {
-			return false; /* failed to consume the whole string as a number */
-		}
-		break;
-	case CSS_TOKEN_DIMENSION: {
-		size_t len = lwc_string_length(token->idata);
-		const char *data = lwc_string_data(token->idata);
-		uint32_t unit = UNIT_DEG;
-
-		error = css__parse_unit_keyword(
-				data + consumed,
-				len - consumed,
-				&unit);
-		if (error != CSS_OK) {
-			return false;
-		}
-
-		switch (unit) {
-		case UNIT_DEG:
-			break;
-		case UNIT_RAD:
-			hue = FDIV(FMUL(hue, F_180), F_PI);
-			break;
-		case UNIT_GRAD:
-			hue = FMUL(hue, FLTTOFIX(0.9));
-			break;
-		case UNIT_TURN:
-			hue = FMUL(hue, F_360);
-			break;
-		default:
-			return false;
-		}
-	}
-		break;
-	default:
-		return false; /* unexpected token type */
-	}
-
-	/* Normalise hue to the range [0, 360) */
-	while (hue < 0)
-		hue += F_360;
-	while (hue >= F_360)
-		hue -= F_360;
-
-	consumeWhitespace(vector, ctx);
-
-	/* whiteness */
-	token = parserutils_vector_iterate(vector, ctx);
-	if (token == NULL)
-		return false;
-
-	if ((token->type != CSS_TOKEN_PERCENTAGE) &&
-	    (token->type != CSS_TOKEN_NUMBER)) {
-		return false;
-	}
-
-	white = css__number_from_lwc_string(token->idata, false, &consumed);
-	if (consumed != lwc_string_length(token->idata)) {
-		/* failed to consume the whole string as a number */
-		return false;
-	}
-
-	/* Normalise whiteness to the range [0, 100] */
-	if (white < INTTOFIX(0))
-		white = INTTOFIX(0);
-	else if (white > INTTOFIX(100))
-		white = INTTOFIX(100);
-
-	consumeWhitespace(vector, ctx);
-
-	/* blackness */
-	token = parserutils_vector_iterate(vector, ctx);
-	if (token == NULL)
-		return false;
-
-	if ((token->type != CSS_TOKEN_PERCENTAGE) &&
-	    (token->type != CSS_TOKEN_NUMBER)) {
-		return false;
-	}
-
-	black = css__number_from_lwc_string(token->idata, false, &consumed);
-	if (consumed != lwc_string_length(token->idata)) {
-		/* failed to consume the whole string as a number */
-		return false;
-	}
-
-	/* Normalise blackness to the range [0, 100] */
-	if (black < INTTOFIX(0))
-		black = INTTOFIX(0);
-	else if (black > INTTOFIX(100))
-		black = INTTOFIX(100);
-
-	consumeWhitespace(vector, ctx);
-
-	token = parserutils_vector_iterate(vector, ctx);
-
-	if (tokenIsChar(token, '/')) {
-		consumeWhitespace(vector, ctx);
-
-		token = parserutils_vector_iterate(vector, ctx);
-		if ((token == NULL) ||
-				(token->type != CSS_TOKEN_NUMBER &&
-				 token->type != CSS_TOKEN_PERCENTAGE)) {
-			return false;
-		}
-
-		alpha = css__number_from_lwc_string(token->idata, false, &consumed);
-		if (consumed != lwc_string_length(token->idata)) {
-			/* failed to consume the whole string as a number */
-			return false;
-		}
-
-		if (token->type == CSS_TOKEN_NUMBER) {
-			alpha = FIXTOINT(FMUL(alpha, F_255));
-		} else {
-			alpha = FIXTOINT(FDIV(FMUL(alpha, F_255), F_100));
-		}
-
-		consumeWhitespace(vector, ctx);
-
-		token = parserutils_vector_iterate(vector, ctx);
-	}
-
-	if (!tokenIsChar(token, ')'))
-		return false;
-
-	/* have a valid HSV entry, convert to RGB */
-	HWB_to_RGB(hue, white, black, &r, &g, &b);
-
-	/* apply alpha */
-	if (alpha > 255) {
-		a = 255;
-	} else if (alpha < 0) {
-		a = 0;
-	} else {
-		a = alpha;
-	}
-
-	*result = ((unsigned)a << 24) | (r << 16) | (g << 8) | b;
-	return true;
 }
 
 /**
@@ -1009,39 +458,11 @@ css_error css__parse_colour_specifier(css_language *c,
 		else
 			goto invalid;
 	} else if (token->type == CSS_TOKEN_FUNCTION) {
-		if ((lwc_string_caseless_isequal(
-				token->idata, c->strings[RGB],
-				&match) == lwc_error_ok && match)) {
-			if (!parse_rgb(c, vector, ctx, result)) {
-				goto invalid;
-			}
-		} else if ((lwc_string_caseless_isequal(
-				token->idata, c->strings[RGBA],
-				&match) == lwc_error_ok && match)) {
-			if (!parse_rgb(c, vector, ctx, result)) {
-				goto invalid;
-			}
-		} else if ((lwc_string_caseless_isequal(
-				token->idata, c->strings[HSL],
-				&match) == lwc_error_ok && match)) {
-			if (!parse_hsl(vector, ctx, result)) {
-				goto invalid;
-			}
-		} else if ((lwc_string_caseless_isequal(
-				token->idata, c->strings[HSLA],
-				&match) == lwc_error_ok && match)) {
-			if (!parse_hsl(vector, ctx, result)) {
-				goto invalid;
-			}
-		} else if ((lwc_string_caseless_isequal(
-				token->idata, c->strings[HWB],
-				&match) == lwc_error_ok && match)) {
-			if (!parse_hwb(vector, ctx, result)) {
-				goto invalid;
-			}
-		} else {
+		error = parse_colour_function(c, vector, ctx, token, value,
+				result);
+		if (error != CSS_OK)
 			goto invalid;
-		}
+		return CSS_OK;
 	}
 
 	*value = COLOR_SET;
@@ -1367,6 +788,15 @@ css_error css__parse_unit_specifier(css_language *c,
 
 	consumeWhitespace(vector, ctx);
 
+	if (css__is_calc(c, parserutils_vector_peek(vector, *ctx))) {
+		error = css__parse_calc_now(c, vector, ctx, length, unit);
+		if (error == CSS_OK && *unit == UNIT_CALC_NUMBER)
+			error = CSS_INVALID;
+		if (error != CSS_OK)
+			*ctx = orig_ctx;
+		return error;
+	}
+
 	token = parserutils_vector_iterate(vector, ctx);
 	if (token == NULL || (token->type != CSS_TOKEN_DIMENSION &&
 			token->type != CSS_TOKEN_NUMBER &&
@@ -1452,6 +882,11 @@ css_error css__parse_unit_specifier(css_language *c,
  */
 css_error css__parse_unit_keyword(const char *ptr, size_t len, uint32_t *unit)
 {
+	/* The small, large and dynamic sizes of the window are all the same */
+	if (len >= 3 && strchr("sSlLdD", ptr[0]) != NULL &&
+			(ptr[1] == 'v' || ptr[1] == 'V'))
+		return css__parse_unit_keyword(ptr + 1, len - 1, unit);
+
 	if (len == 4) {
 		if (strncasecmp(ptr, "grad", 4) == 0)
 			*unit = UNIT_GRAD;
@@ -1465,6 +900,8 @@ css_error css__parse_unit_keyword(const char *ptr, size_t len, uint32_t *unit)
 			*unit = UNIT_VMIN;
 		else if (strncasecmp(ptr, "vmax", 4) == 0)
 			*unit = UNIT_VMAX;
+		else if (strncasecmp(ptr, "rcap", 4) == 0)
+			*unit = UNIT_RCAP;
 		else
 			return CSS_INVALID;
 	} else if (len == 3) {
@@ -1478,6 +915,16 @@ css_error css__parse_unit_keyword(const char *ptr, size_t len, uint32_t *unit)
 			*unit = UNIT_REM;
 		else if (strncasecmp(ptr, "dpi", 3) == 0)
 			*unit = UNIT_DPI;
+		else if (strncasecmp(ptr, "rlh", 3) == 0)
+			*unit = UNIT_RLH;
+		else if (strncasecmp(ptr, "cap", 3) == 0)
+			*unit = UNIT_CAP;
+		else if (strncasecmp(ptr, "rex", 3) == 0)
+			*unit = UNIT_REX;
+		else if (strncasecmp(ptr, "rch", 3) == 0)
+			*unit = UNIT_RCH;
+		else if (strncasecmp(ptr, "ric", 3) == 0)
+			*unit = UNIT_REM;
 		else
 			return CSS_INVALID;
 	} else if (len == 2) {
@@ -1513,6 +960,8 @@ css_error css__parse_unit_keyword(const char *ptr, size_t len, uint32_t *unit)
 			*unit = UNIT_VI;
 		else if (strncasecmp(ptr, "vb", 2) == 0)
 			*unit = UNIT_VB;
+		else if (strncasecmp(ptr, "ic", 2) == 0)
+			*unit = UNIT_IC;
 		else
 			return CSS_INVALID;
 	} else if (len == 1) {
@@ -1520,6 +969,8 @@ css_error css__parse_unit_keyword(const char *ptr, size_t len, uint32_t *unit)
 			*unit = UNIT_S;
 		else if (strncasecmp(ptr, "q", 1) == 0)
 			*unit = UNIT_Q;
+		else if (strncasecmp(ptr, "x", 1) == 0)
+			*unit = UNIT_DPPX;
 		else
 			return CSS_INVALID;
 	} else
@@ -1818,232 +1269,98 @@ cleanup:
  *   =
  */
 
-static css_error
-css__parse_calc_sum(css_language *c,
-		enum css_properties_e property,
-		const parserutils_vector *vector, int *ctx,
-		parserutils_buffer *result);
-
-static css_error
-css__parse_calc_number(
-		const parserutils_vector *vector, int *ctx,
-		parserutils_buffer *result)
+/** Tell if a property has no negative values. */
+static bool css__calc_not_negative(enum css_properties_e property)
 {
-	const css_token *token;
-	css_fixed num;
-	size_t consumed;
-	css_code_t push = CALC_PUSH_NUMBER;
-
-	/* Consume the number token */
-	token = parserutils_vector_iterate(vector, ctx);
-	if (token == NULL || token->type != CSS_TOKEN_NUMBER) {
-		return CSS_INVALID;
+	switch (property) {
+	case CSS_PROP_WIDTH:
+	case CSS_PROP_MIN_WIDTH:
+	case CSS_PROP_MAX_WIDTH:
+	case CSS_PROP_HEIGHT:
+	case CSS_PROP_MIN_HEIGHT:
+	case CSS_PROP_MAX_HEIGHT:
+	case CSS_PROP_PADDING_TOP:
+	case CSS_PROP_PADDING_RIGHT:
+	case CSS_PROP_PADDING_BOTTOM:
+	case CSS_PROP_PADDING_LEFT:
+	case CSS_PROP_BORDER_TOP_WIDTH:
+	case CSS_PROP_BORDER_RIGHT_WIDTH:
+	case CSS_PROP_BORDER_BOTTOM_WIDTH:
+	case CSS_PROP_BORDER_LEFT_WIDTH:
+	case CSS_PROP_OUTLINE_WIDTH:
+	case CSS_PROP_COLUMN_RULE_WIDTH:
+	case CSS_PROP_COLUMN_WIDTH:
+	case CSS_PROP_COLUMN_GAP:
+	case CSS_PROP_ROW_GAP:
+	case CSS_PROP_FLEX_BASIS:
+	case CSS_PROP_FLEX_GROW:
+	case CSS_PROP_FLEX_SHRINK:
+	case CSS_PROP_FONT_SIZE:
+	case CSS_PROP_LINE_HEIGHT:
+		return true;
+	default:
+		return false;
 	}
-
-	num = css__number_from_string((const uint8_t *)lwc_string_data(token->idata),
-				lwc_string_length(token->idata), false, &consumed);
-
-	if (consumed != lwc_string_length(token->idata)) {
-		return CSS_INVALID;
-	}
-
-	return css_error_from_parserutils_error(
-		parserutils_buffer_appendv(result, 2,
-			&push, sizeof(push),
-			&num, sizeof(num)
-		)
-	);
 }
 
-static css_error
-css__parse_calc_value(css_language *c,
-		enum css_properties_e property,
-		const parserutils_vector *vector, int *ctx,
-		parserutils_buffer *result)
+/** Change a finished expression so that its result is not negative. */
+static css_error css__calc_clamp(parserutils_buffer *code, enum unit type)
 {
 	css_error error;
-	int orig_ctx = *ctx;
-	const css_token *token;
 
-	/* On entry, we are already pointing at the value to parse, so peek it */
-	token = parserutils_vector_peek(vector, *ctx);
-	if (token == NULL) {
+	code->length -= sizeof(css_code_t);
+	error = css__calc_append(code, type == UNIT_CALC_NUMBER ?
+			CALC_PUSH_NUMBER : CALC_PUSH_VALUE);
+	if (error == CSS_OK)
+		error = css__calc_append(code, 0);
+	if (error == CSS_OK && type != UNIT_CALC_NUMBER)
+		error = css__calc_append(code, type);
+	if (error == CSS_OK)
+		error = css__calc_append(code, CALC_MAX);
+	if (error == CSS_OK)
+		error = css__calc_append(code, CALC_FINISH);
+	return error;
+}
+
+/* Documented in utils.h */
+css_error css__parse_calc_now(css_language *c,
+		const parserutils_vector *vector, int *ctx,
+		css_fixed *value, uint32_t *unit)
+{
+	const css_token *name = parserutils_vector_iterate(vector, ctx);
+	parserutils_buffer *code;
+	lwc_string *expr;
+	enum unit type;
+	bool constant, percent;
+	css_error error;
+
+	if (css__is_calc(c, name) == false)
 		return CSS_INVALID;
+	if (parserutils_buffer_create(&code) != PARSERUTILS_OK)
+		return CSS_NOMEM;
+	error = css__math_arguments(c, name, vector, ctx, code);
+	if (error == CSS_OK)
+		error = css__calc_append(code, CALC_FINISH);
+	if (error == CSS_OK)
+		error = css__calc_type((const css_code_t *)(void *) code->data,
+				&type, value, &constant, &percent);
+	if (error == CSS_OK) {
+		*unit = type;
+		if (type == UNIT_PX && constant == false) {
+			error = css_error_from_lwc_error(lwc_intern_string(
+					(const char *) code->data,
+					code->length, &expr));
+			if (error == CSS_OK) {
+				*value = css__calc_number(expr);
+				*unit = percent ? UNIT_CALC_PCT :
+						UNIT_CALC_LENGTH;
+				lwc_string_unref(expr);
+				if (*value == 0)
+					error = CSS_NOMEM;
+			}
+		}
 	}
-
-	if (tokenIsChar(token, '(')) {
-		parserutils_vector_iterate(vector, ctx);
-		consumeWhitespace(vector, ctx);
-		error = css__parse_calc_sum(c, property, vector, ctx, result);
-		if (error != CSS_OK) {
-			return error;
-		}
-
-		token = parserutils_vector_peek(vector, *ctx);
-		if (!tokenIsChar(token, ')')) {
-			return CSS_INVALID;
-		}
-		/* Consume the close-paren to complete this value */
-		parserutils_vector_iterate(vector, ctx);
-	} else switch (token->type) {
-	case CSS_TOKEN_NUMBER:
-		error = css__parse_calc_number(vector, ctx, result);
-		if (error != CSS_OK) {
-			return error;
-		}
-		break;
-	case CSS_TOKEN_DIMENSION: /* Fall through */
-	case CSS_TOKEN_PERCENTAGE:
-	{
-		css_fixed length = 0;
-		uint32_t unit = 0;
-		css_code_t push = CALC_PUSH_VALUE;
-		*ctx = orig_ctx;
-
-		error = css__parse_unit_specifier(c, vector, ctx, UNIT_CALC_NUMBER, &length, &unit);
-		if (error != CSS_OK) {
-			*ctx = orig_ctx;
-			return error;
-		}
-
-		if (!(unit & property_unit_mask[property])) {
-			/* This unit is not valid for this property. */
-			return CSS_INVALID;
-		}
-
-		error = css_error_from_parserutils_error(
-			parserutils_buffer_appendv(result, 3,
-				&push, sizeof(push),
-				&length, sizeof(length),
-				&unit, sizeof(unit)
-			)
-		);
-
-	}
-		break;
-
-	default:
-		error = CSS_INVALID;
-		break;
-	}
-
-	consumeWhitespace(vector, ctx);
-	return error;
-}
-
-/* Both this, and css_parse_calc_sum must stop when it encounters a close-paren.
- * If it hasn't had any useful tokens before that, it's an error.  It does not
- * need to restore ctx before returning an error but it does need to ensure that
- * the close paren has not been consumed
- */
-static css_error
-css__parse_calc_product(css_language *c,
-		enum css_properties_e property,
-		const parserutils_vector *vector, int *ctx,
-		parserutils_buffer *result)
-{
-	css_error error = CSS_OK;
-	const css_token *token;
-	css_code_t operator;
-
-	/* First parse a value */
-	error = css__parse_calc_value(c, property, vector, ctx, result);
-	if (error != CSS_OK) {
-		return error;
-	}
-
-	do {
-		/* What is our next token? */
-		token = parserutils_vector_peek(vector, *ctx);
-		if (token == NULL) {
-			error = CSS_INVALID;
-			break;
-		} else if (
-				tokenIsChar(token, ')') ||
-				tokenIsChar(token, '+') ||
-				tokenIsChar(token, '-'))
-			break;
-		else if (tokenIsChar(token, '*'))
-			operator = CALC_MULTIPLY;
-		else if (tokenIsChar(token, '/'))
-			operator = CALC_DIVIDE;
-		else {
-			error = CSS_INVALID;
-			break;
-		}
-		/* Consume that * or / now */
-		parserutils_vector_iterate(vector, ctx);
-
-		consumeWhitespace(vector, ctx);
-
-		if (operator == CALC_MULTIPLY) {
-			/* parse another value */
-			error = css__parse_calc_value(c, property, vector,
-					ctx, result);
-		} else {
-			error = css__parse_calc_number(vector, ctx, result);
-			consumeWhitespace(vector, ctx);
-		}
-		if (error != CSS_OK)
-			break;
-
-		/* emit the multiplication/division operator */
-		error = css_error_from_parserutils_error(
-			parserutils_buffer_append(result, (const uint8_t *)&operator, sizeof(operator))
-		);
-	} while (1);
-	/* We've fallen off, either we had an error or we're left with ')' */
-	return error;
-}
-
-
-css_error
-css__parse_calc_sum(css_language *c,
-		enum css_properties_e property,
-		const parserutils_vector *vector, int *ctx,
-		parserutils_buffer *result)
-{
-	css_error error = CSS_OK;
-	const css_token *token;
-	css_code_t operator;
-
-	/* First parse a product */
-	error = css__parse_calc_product(c, property, vector, ctx, result);
-	if (error != CSS_OK) {
-		return error;
-	}
-
-	do {
-		/* What is our next token? */
-		token = parserutils_vector_peek(vector, *ctx);
-		if (token == NULL) {
-			error = CSS_INVALID;
-			break;
-		} else if (tokenIsChar(token, ')'))
-			break;
-		else if (tokenIsChar(token, '+'))
-			operator = CALC_ADD;
-		else if (tokenIsChar(token, '-'))
-			operator = CALC_SUBTRACT;
-		else {
-			error = CSS_INVALID;
-			break;
-		}
-		/* Consume that + or - now */
-		parserutils_vector_iterate(vector, ctx);
-		consumeWhitespace(vector, ctx);
-
-		/* parse another product */
-		error = css__parse_calc_product(c, property, vector, ctx, result);
-		if (error != CSS_OK)
-			break;
-
-		/* emit the addition/subtraction operator */
-		error = css_error_from_parserutils_error(
-			parserutils_buffer_append(result, (const uint8_t *)&operator, sizeof(operator))
-		);
-	} while (1);
-	/* We've fallen off, either we had an error or we're left with ')' */
+	parserutils_buffer_destroy(code);
 	return error;
 }
 
@@ -2063,10 +1380,11 @@ css_error css__parse_calc(css_language *c,
 	uint32_t expr_index = 0;
 	css_code_t finish = CALC_FINISH;
 	enum css_properties_e property = getOpcode(OPV);
+	enum unit type;
+	css_fixed value;
+	bool constant, percent;
 
-	consumeWhitespace(vector, ctx);
-
-	token = parserutils_vector_peek(vector, *ctx);
+	token = parserutils_vector_peek(vector, *ctx - 1);
 	if (token == NULL) {
 		*ctx = orig_ctx;
 		return CSS_INVALID;
@@ -2090,17 +1408,9 @@ css_error css__parse_calc(css_language *c,
 	if (error != CSS_OK)
 		goto cleanup;
 
-	error = css__parse_calc_sum(c, property, vector, ctx, calc_buffer);
+	error = css__math_arguments(c, token, vector, ctx, calc_buffer);
 	if (error != CSS_OK)
 		goto cleanup;
-
-	consumeWhitespace(vector, ctx);
-	token = parserutils_vector_peek(vector, *ctx);
-	if (!tokenIsChar(token, ')')) {
-		/* If we don't get a close-paren, give up now */
-		error = CSS_INVALID;
-		goto cleanup;
-	}
 
 	/* Append the indicator that the calc is finished */
 	error = css_error_from_parserutils_error(
@@ -2109,8 +1419,20 @@ css_error css__parse_calc(css_language *c,
 	if (error != CSS_OK)
 		goto cleanup;
 
-	/* Swallow that close paren */
-	parserutils_vector_iterate(vector, ctx);
+	error = css__calc_type((const css_code_t *)(void *) calc_buffer->data,
+			&type, &value, &constant, &percent);
+	if (error == CSS_OK && (type == UNIT_CALC_NUMBER ? unit !=
+			UNIT_CALC_NUMBER && unit != UNIT_CALC_ANY :
+			unit == UNIT_CALC_NUMBER))
+		error = CSS_INVALID;
+	if (error == CSS_OK && type != UNIT_CALC_NUMBER && ((percent ?
+			UNIT_PCT : (uint32_t) type) &
+			property_unit_mask[property]) == 0)
+		error = CSS_INVALID;
+	if (error == CSS_OK && css__calc_not_negative(property))
+		error = css__calc_clamp(calc_buffer, type);
+	if (error != CSS_OK)
+		goto cleanup;
 
 	/* Create the lwc string representing the calculation and store it in */
 	error = css_error_from_lwc_error(

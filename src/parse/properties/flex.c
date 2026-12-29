@@ -39,6 +39,7 @@ css_error css__parse_flex(css_language *c,
 	bool grow = true;
 	bool shrink = true;
 	bool basis = true;
+	bool closed = false;
 	css_style *grow_style;
 	css_style *shrink_style;
 	css_style *basis_style;
@@ -98,13 +99,6 @@ css_error css__parse_flex(css_language *c,
 		short_none = true;
 		parserutils_vector_iterate(vector, ctx);
 
-	} else if ((token->type == CSS_TOKEN_IDENT) &&
-		(lwc_string_caseless_isequal(
-			token->idata, c->strings[AUTO],
-			&match) == lwc_error_ok && match)) {
-		/* Handle shorthand auto, equivalent of flex: 1 1 auto; */
-		parserutils_vector_iterate(vector, ctx);
-
 	} else do {
 		/* Attempt to parse the various longhand properties */
 		prev_ctx = *ctx;
@@ -121,7 +115,7 @@ css_error css__parse_flex(css_language *c,
 			   (error = css__parse_flex_grow(c, vector,
 				ctx, grow_style)) == CSS_OK) {
 			grow = false;
-		} else if ((shrink) &&
+		} else if ((shrink) && closed == false &&
 			   (error = css__parse_flex_shrink(c, vector,
 				ctx, shrink_style)) == CSS_OK) {
 			shrink = false;
@@ -129,6 +123,7 @@ css_error css__parse_flex(css_language *c,
 			   (error = css__parse_flex_basis(c, vector,
 				ctx, basis_style)) == CSS_OK) {
 			basis = false;
+			closed = grow == false;
 		}
 
 		if (error == CSS_OK) {
@@ -166,7 +161,7 @@ css_error css__parse_flex(css_language *c,
 	}
 
 	if (basis) {
-		/* Default is auto, but zero if grow or shrink are set */
+		/* Default is auto, but 0% if grow or shrink are set */
 		if (!grow || !shrink) {
 			error = css__stylesheet_style_appendOPV(basis_style, 
 					CSS_PROP_FLEX_BASIS, 0,
@@ -175,7 +170,7 @@ css_error css__parse_flex(css_language *c,
 				goto css__parse_flex_cleanup;
 
 			error = css__stylesheet_style_vappend(
-					basis_style, 2, 0, UNIT_PX);
+					basis_style, 2, 0, UNIT_PCT);
 			if (error != CSS_OK)
 				goto css__parse_flex_cleanup;
 

@@ -8,6 +8,11 @@
 #ifndef css_select_helpers_h_
 #define css_select_helpers_h_
 
+#include <stdbool.h>
+
+/** Some style used the unit ex, so its size matters. */
+extern bool css__ex_is_used;
+
 /**
  * Convert unit bytecode to a css_unit.
  */
@@ -15,7 +20,7 @@ static inline css_unit css__to_css_unit(uint32_t u)
 {
 	switch (u) {
 	case UNIT_PX:   return CSS_UNIT_PX;
-	case UNIT_EX:   return CSS_UNIT_EX;
+	case UNIT_EX:   css__ex_is_used = true; return CSS_UNIT_EX;
 	case UNIT_EM:   return CSS_UNIT_EM;
 	case UNIT_IN:   return CSS_UNIT_IN;
 	case UNIT_CM:   return CSS_UNIT_CM;
@@ -32,6 +37,12 @@ static inline css_unit css__to_css_unit(uint32_t u)
 	case UNIT_VMIN: return CSS_UNIT_VMIN;
 	case UNIT_VMAX: return CSS_UNIT_VMAX;
 	case UNIT_Q:    return CSS_UNIT_Q;
+	case UNIT_RLH:  return CSS_UNIT_RLH;
+	case UNIT_CAP:  return CSS_UNIT_CAP;
+	case UNIT_IC:   return CSS_UNIT_IC;
+	case UNIT_REX:  return CSS_UNIT_REX;
+	case UNIT_RCH:  return CSS_UNIT_RCH;
+	case UNIT_RCAP: return CSS_UNIT_RCAP;
 	case UNIT_PCT:  return CSS_UNIT_PCT;
 	case UNIT_DEG:  return CSS_UNIT_DEG;
 	case UNIT_GRAD: return CSS_UNIT_GRAD;
@@ -39,7 +50,9 @@ static inline css_unit css__to_css_unit(uint32_t u)
 	case UNIT_MS:   return CSS_UNIT_MS;
 	case UNIT_S:    return CSS_UNIT_S;
 	case UNIT_HZ:   return CSS_UNIT_HZ;
-	case UNIT_KHZ:  return CSS_UNIT_KHZ;
+	case UNIT_CALC_LENGTH:
+	case UNIT_CALC_PCT:
+		return CSS_UNIT_CALC;
 	}
 
 	return 0;

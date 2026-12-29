@@ -15,6 +15,7 @@
 #include "utils/utils.h"
 
 #include "select/properties/helpers.h"
+#include "select/calc.h"
 
 /******************************************************************************
  * Utilities below here							      *
@@ -138,6 +139,42 @@ css_error css__cascade_border_style(uint32_t opv, css_style *style,
 	return CSS_OK;
 }
 
+/* Documented in helpers.h */
+void css__read_calc(css_style *style, css_fixed *value, uint32_t *unit)
+{
+	lwc_string *expr = NULL;
+	enum unit type;
+	bool constant, percent;
+	uint32_t number;
+
+	*value = 0;
+	*unit = UNIT_PX;
+	advance_bytecode(style, sizeof(css_code_t));
+	number = *((uint32_t *) style->bytecode);
+	advance_bytecode(style, sizeof(number));
+	if (css__stylesheet_string_get(style->sheet, number, &expr) !=
+			CSS_OK || expr == NULL)
+		return;
+	if (css__calc_type((const css_code_t *)(void *) lwc_string_data(expr),
+			&type, value, &constant, &percent) != CSS_OK)
+		return;
+	*unit = type;
+	if (type == UNIT_PX && constant == false) {
+		*value = css__calc_number(expr);
+		*unit = percent ? UNIT_CALC_PCT : UNIT_CALC_LENGTH;
+	}
+}
+
+/* Documented in helpers.h */
+css_fixed css__read_calc_number(css_style *style)
+{
+	css_fixed value;
+	uint32_t unit;
+
+	css__read_calc(style, &value, &unit);
+	return unit == UNIT_CALC_NUMBER ? value : 0;
+}
+
 css_error css__cascade_border_width(uint32_t opv, css_style *style,
 		css_select_state *state,
 		css_error (*fun)(css_computed_style *, uint8_t, css_fixed,
@@ -166,9 +203,9 @@ css_error css__cascade_border_width(uint32_t opv, css_style *style,
 			value = CSS_BORDER_WIDTH_THICK;
 			break;
 		case BORDER_WIDTH_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_BORDER_WIDTH_WIDTH;
+			css__read_calc(style, &length, &unit);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;
@@ -207,9 +244,9 @@ css_error css__cascade_length_auto(uint32_t opv, css_style *style,
 			value = CSS_BOTTOM_AUTO;
 			break;
 		case BOTTOM_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_BOTTOM_SET;
+			css__read_calc(style, &length, &unit);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;
@@ -226,47 +263,20 @@ css_error css__cascade_length_auto(uint32_t opv, css_style *style,
 	return CSS_OK;
 }
 
-css_error css__cascade_length_auto_calc(uint32_t opv, css_style *style,
+css_error css__cascade_size(uint32_t opv, css_style *style,
 		css_select_state *state,
-		css_error (*fun)(css_computed_style *, uint8_t, css_fixed_or_calc,
+		css_error (*fun)(css_computed_style *, uint8_t, css_fixed,
 				css_unit))
 {
-	uint16_t value = CSS_BOTTOM_INHERIT;
-	css_fixed_or_calc length = (css_fixed_or_calc)0;
-	uint32_t unit = CSS_UNIT_PX;
-	uint32_t snum = 0;
+	uint32_t value = getValue(opv);
 
-	if (hasFlagValue(opv) == false) {
-		switch (getValue(opv)) {
-		case BOTTOM_SET:
-			value = CSS_BOTTOM_SET;
-			length.value = *((css_fixed *) style->bytecode);
-			advance_bytecode(style, sizeof(length.value));
-			unit = css__to_css_unit(*((uint32_t *) style->bytecode));
-			advance_bytecode(style, sizeof(unit));
-			break;
-		case BOTTOM_AUTO:
-			value = CSS_BOTTOM_AUTO;
-			break;
-		case BOTTOM_CALC:
-			value = CSS_BOTTOM_SET;
-			advance_bytecode(style, sizeof(unit)); // TODO: Skip unit, not sure what to do
-			snum = *((uint32_t *) style->bytecode);
-			advance_bytecode(style, sizeof(snum));
-			unit = CSS_UNIT_CALC;
-			css__stylesheet_string_get(style->sheet, snum, &length.calc);
-			break;
-		default:
-			assert(0 && "Invalid value");
-			break;
-		}
-	}
-
+	if (hasFlagValue(opv) || isCalc(opv) || value < WIDTH_MIN_CONTENT ||
+			value > WIDTH_STRETCH)
+		return css__cascade_length_auto(opv, style, state, fun);
 	if (css__outranks_existing(getOpcode(opv), isImportant(opv), state,
-			getFlagValue(opv))) {
-		return fun(state->computed, value, length, unit);
-	}
-
+			false))
+		return fun(state->computed, CSS_WIDTH_MIN_CONTENT + value -
+				WIDTH_MIN_CONTENT, 0, CSS_UNIT_PX);
 	return CSS_OK;
 }
 
@@ -292,9 +302,9 @@ css_error css__cascade_length_normal(uint32_t opv, css_style *style,
 			value = CSS_LETTER_SPACING_NORMAL;
 			break;
 		case LETTER_SPACING_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_LETTER_SPACING_SET;
+			css__read_calc(style, &length, &unit);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;
@@ -342,9 +352,9 @@ css_error css__cascade_gap(uint32_t opv, css_style *style,
 			value = CSS_COLUMN_GAP_THICK;
 			break;
 		case COLUMN_GAP_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_COLUMN_GAP_SET;
+			css__read_calc(style, &length, &unit);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;
@@ -383,9 +393,9 @@ css_error css__cascade_length_none(uint32_t opv, css_style *style,
 			value = CSS_MAX_HEIGHT_NONE;
 			break;
 		case MAX_HEIGHT_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_MAX_HEIGHT_SET;
+			css__read_calc(style, &length, &unit);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;
@@ -421,9 +431,9 @@ css_error css__cascade_length(uint32_t opv, css_style *style,
 			advance_bytecode(style, sizeof(unit));
 			break;
 		case MIN_HEIGHT_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_MIN_HEIGHT_SET;
+			css__read_calc(style, &length, &unit);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;
@@ -458,9 +468,9 @@ css_error css__cascade_number(uint32_t opv, css_style *style,
 			advance_bytecode(style, sizeof(length));
 			break;
 		case ORPHANS_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = 0;
+			length = css__read_calc_number(style);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;
@@ -574,6 +584,8 @@ css_error css__cascade_counter_increment_reset(uint32_t opv, css_style *style,
 	if (hasFlagValue(opv) == false) {
 		switch (getValue(opv)) {
 		case COUNTER_INCREMENT_NAMED:
+		case COUNTER_RESET_REVERSED:
+		case COUNTER_RESET_REVERSED_AUTO:
 		{
 			uint32_t v = getValue(opv);
 
@@ -582,12 +594,12 @@ css_error css__cascade_counter_increment_reset(uint32_t opv, css_style *style,
 			while (v != COUNTER_INCREMENT_NONE) {
 				css_computed_counter *temp;
 				lwc_string *name;
-				css_fixed val = 0;
+				int32_t val = 0;
 
 				css__stylesheet_string_get(style->sheet, *((css_code_t *) style->bytecode), &name);
 				advance_bytecode(style, sizeof(css_code_t));
 
-				val = *((css_fixed *) style->bytecode);
+				val = *((int32_t *) style->bytecode);
 				advance_bytecode(style, sizeof(css_code_t));
 
 				temp = realloc(counters,
@@ -604,6 +616,10 @@ css_error css__cascade_counter_increment_reset(uint32_t opv, css_style *style,
 
 				counters[n_counters].name = name;
 				counters[n_counters].value = val;
+				counters[n_counters].reversed =
+						v != COUNTER_RESET_NAMED;
+				counters[n_counters].automatic =
+						v == COUNTER_RESET_REVERSED_AUTO;
 
 				n_counters++;
 
@@ -631,8 +647,7 @@ css_error css__cascade_counter_increment_reset(uint32_t opv, css_style *style,
 
 		counters = temp;
 
-		counters[n_counters].name = NULL;
-		counters[n_counters].value = 0;
+		memset(&counters[n_counters], 0, sizeof(*counters));
 	}
 
 	if (css__outranks_existing(getOpcode(opv), isImportant(opv), state,

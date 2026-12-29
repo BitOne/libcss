@@ -28,13 +28,11 @@ struct css_font_face {
 	css_font_face_src *srcs;
 	uint32_t n_srcs;
 
-	/*
-	 * Bit allocations:
-	 *
-	 *    76543210
-	 *  1 __wwwwss	font-weight | font-style
-	 */
-	uint8_t bits[1];
+	uint8_t style;			/**< The style, a css_font_style_e */
+	css_font_face_details details;	/**< The other descriptors */
+	uint32_t *ranges;		/**< First and last character of each
+					 * range, or NULL for all */
+	uint32_t n_ranges;		/**< Number of ranges */
 };
 
 css_error css__font_face_create(css_font_face **result);

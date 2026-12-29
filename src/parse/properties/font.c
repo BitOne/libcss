@@ -6,12 +6,14 @@
  */
 
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bytecode/bytecode.h"
 #include "bytecode/opcodes.h"
 #include "parse/properties/properties.h"
 #include "parse/properties/utils.h"
+#include "parse/properties/value_text.h"
 
 /**
  * Convert css_unit to a bytecode unit.
@@ -44,11 +46,96 @@ static inline uint32_t css__to_parse_unit(css_unit u)
 	case CSS_UNIT_MS:   return UNIT_MS;
 	case CSS_UNIT_S:    return UNIT_S;
 	case CSS_UNIT_HZ:   return UNIT_HZ;
-	case CSS_UNIT_KHZ:  return UNIT_KHZ;
+	case CSS_UNIT_RLH:  return UNIT_RLH;
+	case CSS_UNIT_CAP:  return UNIT_CAP;
+	case CSS_UNIT_IC:   return UNIT_IC;
+	case CSS_UNIT_REX:  return UNIT_REX;
+	case CSS_UNIT_RCH:  return UNIT_RCH;
+	case CSS_UNIT_RCAP: return UNIT_RCAP;
 	case CSS_UNIT_CALC: assert(0);
 	}
 
 	return 0;
+}
+
+/** Properties without a value of their own in font, which sets them back */
+static const enum css_properties_e reset_props[] = {
+	CSS_PROP_FONT_VARIANT_CAPS,
+	CSS_PROP_FONT_STRETCH,
+	CSS_PROP_FONT_VARIANT_LIGATURES,
+	CSS_PROP_FONT_VARIANT_ALTERNATES,
+	CSS_PROP_FONT_VARIANT_NUMERIC,
+	CSS_PROP_FONT_VARIANT_EAST_ASIAN,
+	CSS_PROP_FONT_VARIANT_POSITION,
+	CSS_PROP_FONT_VARIANT_EMOJI,
+	CSS_PROP_FONT_KERNING,
+	CSS_PROP_FONT_FEATURE_SETTINGS,
+	CSS_PROP_FONT_VARIATION_SETTINGS,
+	CSS_PROP_FONT_OPTICAL_SIZING,
+	CSS_PROP_FONT_SIZE_ADJUST,
+	CSS_PROP_FONT_LANGUAGE_OVERRIDE,
+	CSS_PROP_FONT_PALETTE
+};
+
+/** Set the properties that font sets back, with its own capitals and width. */
+static css_error append_reset(css_language *c, css_style *result,
+		const char *caps, const char *stretch)
+{
+	css_error error = css__style_append_text(c, result, reset_props[0],
+			caps);
+	size_t i;
+
+	if (error == CSS_OK)
+		error = css__style_append_text(c, result, reset_props[1],
+				stretch);
+	for (i = 2; error == CSS_OK && i < sizeof(reset_props) /
+			sizeof(*reset_props); i++)
+		error = css__style_append_text(c, result, reset_props[i],
+				NULL);
+	return error;
+}
+
+/** Take the name of a width or of small capitals if there is one. */
+static bool take_name(const parserutils_vector *vector, int32_t *ctx,
+		enum css_properties_e prop, char name[64])
+{
+	const css_token *token = parserutils_vector_peek(vector, *ctx);
+	const char *from, *end;
+	struct text t = { 0 };
+	bool found;
+
+	if (token == NULL || token->type != CSS_TOKEN_IDENT)
+		return false;
+	from = lwc_string_data(token->idata);
+	end = from + lwc_string_length(token->idata);
+	found = css__value_text(prop, &from, end, &t) && from == end &&
+			t.length < 64;
+	if (found) {
+		strcpy(name, t.data);
+		found = strcmp(name, "normal") != 0 && (prop !=
+				CSS_PROP_FONT_VARIANT_CAPS ||
+				strcmp(name, "small-caps") == 0);
+	}
+	free(t.data);
+	if (found)
+		parserutils_vector_iterate(vector, ctx);
+	return found;
+}
+
+/** Take the word normal if it comes. */
+static bool take_normal(css_language *c, const parserutils_vector *vector,
+		int32_t *ctx)
+{
+	const css_token *token = parserutils_vector_peek(vector, *ctx);
+	bool match;
+
+	if (token == NULL || token->type != CSS_TOKEN_IDENT ||
+			lwc_string_caseless_isequal(token->idata,
+			c->strings[NORMAL], &match) != lwc_error_ok ||
+			match == false)
+		return false;
+	parserutils_vector_iterate(vector, ctx);
+	return true;
 }
 
 static css_error parse_system_font(css_language *c,
@@ -78,81 +165,19 @@ static css_error parse_system_font(css_language *c,
 	if (error != CSS_OK)
 		return error;
 
-	/* variant */
-	switch (system_font->variant) {
-	case CSS_FONT_VARIANT_NORMAL:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_VARIANT, 0, FONT_VARIANT_NORMAL);
-		break;
-
-	case CSS_FONT_VARIANT_SMALL_CAPS:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_VARIANT, 0, FONT_VARIANT_SMALL_CAPS);
-		break;
-
-	default:
-		error = CSS_BADPARM;
-		break;
-	}
+	/* weight */
+	error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT,
+			0, FONT_WEIGHT_SET);
+	if (error == CSS_OK)
+		error = css__stylesheet_style_append(result,
+				system_font->weight);
 	if (error != CSS_OK)
 		return error;
 
-	/* weight */
-	switch(system_font->weight) {
-	case CSS_FONT_WEIGHT_NORMAL:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_NORMAL);
-		break;
-
-	case CSS_FONT_WEIGHT_BOLD:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_BOLD);
-		break;
-
-	case CSS_FONT_WEIGHT_BOLDER:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_BOLDER);
-		break;
-
-	case CSS_FONT_WEIGHT_LIGHTER:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_LIGHTER);
-		break;
-
-	case CSS_FONT_WEIGHT_100:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_100);
-		break;
-
-	case CSS_FONT_WEIGHT_200:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_200);
-		break;
-
-	case CSS_FONT_WEIGHT_300:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_300);
-		break;
-
-	case CSS_FONT_WEIGHT_400:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_400);
-		break;
-
-	case CSS_FONT_WEIGHT_500:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_500);
-		break;
-
-	case CSS_FONT_WEIGHT_600:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_600);
-		break;
-
-	case CSS_FONT_WEIGHT_700:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_700);
-		break;
-
-	case CSS_FONT_WEIGHT_800:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_800);
-		break;
-
-	case CSS_FONT_WEIGHT_900:
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_FONT_WEIGHT, 0, FONT_WEIGHT_900);
-		break;
-
-	default:
-		error = CSS_BADPARM;
-		break;
-	}
+	/* variant and the rest */
+	error = append_reset(c, result, system_font->variant ==
+			CSS_FONT_VARIANT_SMALL_CAPS ? "small-caps" : NULL,
+			NULL);
 	if (error != CSS_OK)
 		return error;
 
@@ -168,11 +193,14 @@ static css_error parse_system_font(css_language *c,
 		return error;
 
 	/* line height */
-	error = css__stylesheet_style_appendOPV(result, CSS_PROP_LINE_HEIGHT, 0, LINE_HEIGHT_DIMENSION);
+	error = css__stylesheet_style_appendOPV(result, CSS_PROP_LINE_HEIGHT, 0,
+			system_font->line_height.size == 0 ?
+			LINE_HEIGHT_NORMAL : LINE_HEIGHT_DIMENSION);
 	if (error != CSS_OK)
 		return error;
 
-	error = css__stylesheet_style_vappend(result, 2,
+	if (system_font->line_height.size != 0)
+		error = css__stylesheet_style_vappend(result, 2,
 			system_font->line_height.size,
 			css__to_parse_unit(system_font->line_height.unit));
 	if (error != CSS_OK)
@@ -235,8 +263,8 @@ css_error css__parse_font(css_language *c,
 	css_system_font system_font;
 
 	bool style = true;
-	bool variant = true;
 	bool weight = true;
+	char caps[64] = "", stretch[64] = "";
 	bool line_height = true;
 	css_style *style_style;
 	css_style *variant_style;
@@ -260,10 +288,13 @@ css_error css__parse_font(css_language *c,
 		if (error != CSS_OK)
 			return error;
 
-		error = css_stylesheet_style_flag_value(result, flag_value,
-				CSS_PROP_FONT_VARIANT);
-		if (error != CSS_OK)
-			return error;
+		for (size_t i = 0; i < sizeof(reset_props) /
+				sizeof(*reset_props); i++) {
+			error = css_stylesheet_style_flag_value(result,
+					flag_value, reset_props[i]);
+			if (error != CSS_OK)
+				return error;
+		}
 
 		error = css_stylesheet_style_flag_value(result, flag_value,
 				CSS_PROP_FONT_WEIGHT);
@@ -354,7 +385,7 @@ css_error css__parse_font(css_language *c,
 
 
 	/* Attempt to parse the optional style, variant, and weight */
-	for (svw = 0; svw < 3; svw++) {
+	for (svw = 0; svw < 4; svw++) {
 		prev_ctx = *ctx;
 		error = CSS_OK;
 
@@ -365,14 +396,18 @@ css_error css__parse_font(css_language *c,
 			goto css__parse_font_cleanup;
 		}
 
-		if ((style) &&
+		if (take_normal(c, vector, ctx)) {
+			error = CSS_OK;
+		} else if (stretch[0] == '\0' && take_name(vector, ctx,
+				CSS_PROP_FONT_STRETCH, stretch)) {
+			error = CSS_OK;
+		} else if (caps[0] == '\0' && take_name(vector, ctx,
+				CSS_PROP_FONT_VARIANT_CAPS, caps)) {
+			error = CSS_OK;
+		} else if ((style) &&
 		    (error = css__parse_font_style(c, vector,
 					ctx, style_style)) == CSS_OK) {
 			style = false;
-		} else if ((variant) &&
-			   (error = css__parse_font_variant(c, vector, ctx,
-					variant_style)) == CSS_OK) {
-			variant = false;
 		} else if ((weight) &&
 			   (error = css__parse_font_weight(c, vector, ctx,
 				weight_style)) == CSS_OK) {
@@ -449,13 +484,10 @@ css_error css__parse_font(css_language *c,
 			goto css__parse_font_cleanup;
 	}
 
-	if (variant) {
-		error = css__stylesheet_style_appendOPV(variant_style,
-				CSS_PROP_FONT_VARIANT, 0,
-				FONT_VARIANT_NORMAL);
-		if (error != CSS_OK)
-			goto css__parse_font_cleanup;
-	}
+	error = append_reset(c, variant_style, caps[0] != '\0' ? caps : NULL,
+			stretch[0] != '\0' ? stretch : NULL);
+	if (error != CSS_OK)
+		goto css__parse_font_cleanup;
 
 	if (weight) {
 		error = css__stylesheet_style_appendOPV(weight_style,

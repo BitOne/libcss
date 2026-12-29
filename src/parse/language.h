@@ -48,6 +48,12 @@ typedef struct css_language {
 	lwc_string *default_namespace;	/**< Default namespace URI */
 	css_namespace *namespaces;	/**< Array of namespace mappings */
 	uint32_t num_namespaces;	/**< Number of namespace mappings */
+
+	char *selectors;		/**< Selectors of the current rule */
+	size_t selectors_len;		/**< Length of the selectors */
+	bool after_nested;		/**< The current rule has had a rule
+					 * inside */
+	int depth;			/**< Number of rules around */
 } css_language;
 
 css_error css__language_create(css_stylesheet *sheet, css_parser *parser,

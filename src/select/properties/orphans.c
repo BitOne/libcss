@@ -28,7 +28,7 @@ css_error css__set_orphans_from_hint(const css_hint *hint,
 
 css_error css__initial_orphans(css_select_state *state)
 {
-	return set_orphans(state->computed, CSS_ORPHANS_SET, 2);
+	return set_orphans(state->computed, CSS_ORPHANS_SET, INTTOFIX(2));
 }
 
 css_error css__copy_orphans(

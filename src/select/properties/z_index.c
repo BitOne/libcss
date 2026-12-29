@@ -32,9 +32,9 @@ css_error css__cascade_z_index(uint32_t opv, css_style *style,
 			value = CSS_Z_INDEX_AUTO;
 			break;
 		case Z_INDEX_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_Z_INDEX_SET;
+			index = FROUND(css__read_calc_number(style));
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;

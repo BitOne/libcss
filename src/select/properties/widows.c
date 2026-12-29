@@ -28,7 +28,7 @@ css_error css__set_widows_from_hint(const css_hint *hint,
 
 css_error css__initial_widows(css_select_state *state)
 {
-	return set_widows(state->computed, CSS_WIDOWS_SET, 2);
+	return set_widows(state->computed, CSS_WIDOWS_SET, INTTOFIX(2));
 }
 
 css_error css__copy_widows(

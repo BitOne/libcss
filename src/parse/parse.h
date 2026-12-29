@@ -32,7 +32,9 @@ typedef enum css_parser_event {
 	CSS_PARSER_END_BLOCK,
 	CSS_PARSER_BLOCK_CONTENT,
 	CSS_PARSER_END_BLOCK_CONTENT,
-	CSS_PARSER_DECLARATION
+	CSS_PARSER_DECLARATION,
+	CSS_PARSER_IN_STYLE,
+	CSS_PARSER_NESTED
 } css_parser_event;
 
 typedef css_error (*css_parser_event_handler)(css_parser_event type,
@@ -76,6 +78,9 @@ css_error css__parser_completed(css_parser *parser);
 const char *css__parser_read_charset(css_parser *parser,
 		css_charset_source *source);
 bool css__parser_quirks_permitted(css_parser *parser);
+
+const char *css__parser_get_source(css_parser *parser, size_t *len);
+bool css__parser_before_block(css_parser *parser);
 
 #endif
 

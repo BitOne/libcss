@@ -53,6 +53,9 @@ css_error css__cascade_font_size(uint32_t opv, css_style *style,
 		case FONT_SIZE_XX_LARGE:
 			value = CSS_FONT_SIZE_XX_LARGE;
 			break;
+		case FONT_SIZE_XXX_LARGE:
+			value = CSS_FONT_SIZE_XXX_LARGE;
+			break;
 		case FONT_SIZE_LARGER:
 			value = CSS_FONT_SIZE_LARGER;
 			break;
@@ -60,9 +63,9 @@ css_error css__cascade_font_size(uint32_t opv, css_style *style,
 			value = CSS_FONT_SIZE_SMALLER;
 			break;
 		case FONT_SIZE_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_FONT_SIZE_DIMENSION;
+			css__read_calc(style, &size, &unit);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;

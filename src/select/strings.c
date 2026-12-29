@@ -166,6 +166,18 @@ css_error css_select_strings_intern(css_select_strings *str)
 		return css_error_from_lwc_error(error);
 
 	error = lwc_intern_string(
+			"marker", SLEN("marker"),
+			&str->marker);
+	if (error != lwc_error_ok)
+		return css_error_from_lwc_error(error);
+
+	error = lwc_intern_string(
+			"placeholder", SLEN("placeholder"),
+			&str->placeholder);
+	if (error != lwc_error_ok)
+		return css_error_from_lwc_error(error);
+
+	error = lwc_intern_string(
 			"before", SLEN("before"),
 			&str->before);
 	if (error != lwc_error_ok)
@@ -225,6 +237,8 @@ void css_select_strings_unref(css_select_strings *str)
 	lwc_string_unref(str->checked);
 	lwc_string_unref(str->first_line);
 	lwc_string_unref(str->first_letter);
+	lwc_string_unref(str->marker);
+	lwc_string_unref(str->placeholder);
 	lwc_string_unref(str->before);
 	lwc_string_unref(str->after);
 

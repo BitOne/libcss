@@ -29,9 +29,9 @@ css_error css__cascade_order(uint32_t opv, css_style *style,
 			advance_bytecode(style, sizeof(order));
 			break;
 		case ORDER_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_ORDER_SET;
+			order = FIXTOINT(FROUND(css__read_calc_number(style)));
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;

@@ -38,7 +38,7 @@ css_error css__parse_clip(css_language *c,
 	css_fixed length[4] = { 0 };
 	uint32_t unit[4] = { 0 };
 	enum flag_value flag_value;
-	bool match;
+	bool match, commas = false;
 
 	/* FUNCTION(rect) [ [ IDENT(auto) | length ] CHAR(,)? ]{3}
 	 *                [ IDENT(auto) | length ] CHAR{)} |
@@ -124,7 +124,13 @@ css_error css__parse_clip(css_language *c,
 					return CSS_INVALID;
 				}
 
-				if (tokenIsChar(token, ','))
+				match = tokenIsChar(token, ',');
+				if (i > 0 && match != commas) {
+					*ctx = orig_ctx;
+					return CSS_INVALID;
+				}
+				commas = match;
+				if (match)
 					parserutils_vector_iterate(vector, ctx);
 			}
 		}

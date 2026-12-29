@@ -18,6 +18,9 @@
 /**
  * Take a new reference to a computed style
  *
+ * A style that is not in the arena has no count. It has one owner, who is
+ * counted with the first reference.
+ *
  * \param style  The style to take a new reference to.
  * \return The new computed style reference
  */
@@ -27,7 +30,7 @@ static inline css_computed_style * css__computed_style_ref(
 	if (style == NULL)
 		return NULL;
 
-	style->count++;
+	style->count += style->count == 0 ? 2 : 1;
 	return style;
 }
 

@@ -29,6 +29,15 @@ css_error css__cascade_flex_basis(uint32_t opv, css_style *style,
 		case FLEX_BASIS_CONTENT:
 			value = CSS_FLEX_BASIS_CONTENT;
 			break;
+		case FLEX_BASIS_MIN_CONTENT:
+			value = CSS_FLEX_BASIS_MIN_CONTENT;
+			break;
+		case FLEX_BASIS_MAX_CONTENT:
+			value = CSS_FLEX_BASIS_MAX_CONTENT;
+			break;
+		case FLEX_BASIS_FIT_CONTENT:
+			value = CSS_FLEX_BASIS_FIT_CONTENT;
+			break;
 		case FLEX_BASIS_SET:
 			value = CSS_FLEX_BASIS_SET;
 			length = *((css_fixed *) style->bytecode);
@@ -37,9 +46,9 @@ css_error css__cascade_flex_basis(uint32_t opv, css_style *style,
 			advance_bytecode(style, sizeof(unit));
 			break;
 		case FLEX_BASIS_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_FLEX_BASIS_SET;
+			css__read_calc(style, &length, &unit);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;

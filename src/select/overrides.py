@@ -31,10 +31,10 @@ static inline uint8_t get_clip(
 		rect->top_auto = (bits & 0x20);
 
 		rect->top = style->i.clip_a;
-		rect->tunit = bits & 0x3e00000 >> 21;
+		rect->tunit = (bits & 0x3e00000) >> 21;
 
 		rect->right = style->i.clip_b;
-		rect->runit = bits & 0x1f0000 >> 16;
+		rect->runit = (bits & 0x1f0000) >> 16;
 
 		rect->bottom = style->i.clip_c;
 		rect->bunit = (bits & 0xf800) >> 11;
@@ -137,12 +137,16 @@ static inline css_error set_content(
 		case CSS_COMPUTED_CONTENT_COUNTER:
 			c->data.counter.name =
 				lwc_string_ref(c->data.counter.name);
+			if (c->data.counter.text != NULL)
+				lwc_string_ref(c->data.counter.text);
 			break;
 		case CSS_COMPUTED_CONTENT_COUNTERS:
 			c->data.counters.name =
 				lwc_string_ref(c->data.counters.name);
 			c->data.counters.sep =
 				lwc_string_ref(c->data.counters.sep);
+			if (c->data.counters.text != NULL)
+				lwc_string_ref(c->data.counters.text);
 			break;
 		default:
 			break;
@@ -167,10 +171,14 @@ static inline css_error set_content(
 				break;
 			case CSS_COMPUTED_CONTENT_COUNTER:
 				lwc_string_unref(c->data.counter.name);
+				if (c->data.counter.text != NULL)
+					lwc_string_unref(c->data.counter.text);
 				break;
 			case CSS_COMPUTED_CONTENT_COUNTERS:
 				lwc_string_unref(c->data.counters.name);
 				lwc_string_unref(c->data.counters.sep);
+				if (c->data.counters.text != NULL)
+					lwc_string_unref(c->data.counters.text);
 				break;
 			default:
 				break;

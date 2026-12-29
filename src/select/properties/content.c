@@ -58,7 +58,14 @@ css_error css__cascade_content(uint32_t opv, css_style *style,
 					content[n_contents].type =
 						CSS_COMPUTED_CONTENT_COUNTER;
 					content[n_contents].data.counter.name = he;
-					content[n_contents].data.counter.style = v >> CONTENT_COUNTER_STYLE_SHIFT;
+					content[n_contents].data.counter.style =
+						css__to_list_style_type(v >> CONTENT_COUNTER_STYLE_SHIFT);
+					if (v >> CONTENT_COUNTER_STYLE_SHIFT ==
+							LIST_STYLE_TYPE_NAMED) {
+						css__stylesheet_string_get(style->sheet, *((css_code_t *) style->bytecode),
+								&content[n_contents].data.counter.text);
+						advance_bytecode(style, sizeof(css_code_t));
+					}
 					break;
 				case CONTENT_COUNTERS:
 				{
@@ -73,7 +80,14 @@ css_error css__cascade_content(uint32_t opv, css_style *style,
 						CSS_COMPUTED_CONTENT_COUNTERS;
 					content[n_contents].data.counters.name = he;
 					content[n_contents].data.counters.sep = sep;
-					content[n_contents].data.counters.style = v >> CONTENT_COUNTERS_STYLE_SHIFT;
+					content[n_contents].data.counters.style =
+						css__to_list_style_type(v >> CONTENT_COUNTERS_STYLE_SHIFT);
+					if (v >> CONTENT_COUNTERS_STYLE_SHIFT ==
+							LIST_STYLE_TYPE_NAMED) {
+						css__stylesheet_string_get(style->sheet, *((css_code_t *) style->bytecode),
+								&content[n_contents].data.counters.text);
+						advance_bytecode(style, sizeof(css_code_t));
+					}
 				}
 					break;
 				case CONTENT_URI:
@@ -112,6 +126,10 @@ css_error css__cascade_content(uint32_t opv, css_style *style,
 				case CONTENT_NO_CLOSE_QUOTE:
 					content[n_contents].type =
 						CSS_COMPUTED_CONTENT_NO_CLOSE_QUOTE;
+					break;
+				case CONTENT_ALT:
+					content[n_contents].type =
+						CSS_COMPUTED_CONTENT_ALT;
 					break;
 				}
 

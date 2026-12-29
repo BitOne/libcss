@@ -32,6 +32,12 @@ css_error css__cascade_writing_mode(uint32_t opv, css_style *style,
 		case WRITING_MODE_VERTICAL_LR:
 			writing_mode = CSS_WRITING_MODE_VERTICAL_LR;
 			break;
+		case WRITING_MODE_SIDEWAYS_RL:
+			writing_mode = CSS_WRITING_MODE_SIDEWAYS_RL;
+			break;
+		case WRITING_MODE_SIDEWAYS_LR:
+			writing_mode = CSS_WRITING_MODE_SIDEWAYS_LR;
+			break;
 		}
 	}
 

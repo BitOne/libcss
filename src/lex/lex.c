@@ -73,6 +73,8 @@ struct css_lexer
 {
 	parserutils_inputstream *input;	/**< Inputstream containing CSS */
 
+	bool forget;			/**< Source of the current token is not
+					 * wanted */
 	size_t bytesReadForToken;	/**< Total bytes read from the
 					 * inputstream for the current token */
 
@@ -105,6 +107,8 @@ struct css_lexer
 	} context;			/**< Context for the current state */
 
 	bool emit_comments;		/**< Whether to emit comment tokens */
+
+	parserutils_buffer *source;	/**< Source text of finished tokens */
 
 	uint32_t currentCol;		/**< Current column in source */
 	uint32_t currentLine;		/**< Current line in source */
@@ -184,6 +188,7 @@ css_error css__lexer_create(parserutils_inputstream *input, css_lexer **lexer)
 
 	lex->input = input;
 	lex->bytesReadForToken = 0;
+	lex->forget = false;
 	lex->token.type = CSS_TOKEN_EOF;
 	lex->token.data.data = NULL;
 	lex->token.data.len = 0;
@@ -192,6 +197,7 @@ css_error css__lexer_create(parserutils_inputstream *input, css_lexer **lexer)
 	lex->state = sSTART;
 	lex->substate = 0;
 	lex->emit_comments = false;
+	lex->source = NULL;
 	lex->currentCol = 1;
 	lex->currentLine = 1;
 
@@ -214,9 +220,63 @@ css_error css__lexer_destroy(css_lexer *lexer)
 	if (lexer->unescapedTokenData != NULL)
 		parserutils_buffer_destroy(lexer->unescapedTokenData);
 
+	if (lexer->source != NULL)
+		parserutils_buffer_destroy(lexer->source);
+
 	free(lexer);
 
 	return CSS_OK;
+}
+
+/* Exported function documented in lex.h */
+const char *css__lexer_get_source(css_lexer *lexer, size_t *len)
+{
+	*len = lexer->source != NULL ? lexer->source->length : 0;
+
+	return *len > 0 ? (const char *) lexer->source->data : "";
+}
+
+/**
+ * Forget the source text of the tokens read before the current one.
+ *
+ * \param lexer    The lexer
+ * \param current  Whether to forget the current one as well
+ */
+void css__lexer_clear_source(css_lexer *lexer, bool current)
+{
+	lexer->forget = current;
+	if (lexer->source != NULL)
+		lexer->source->length = 0;
+}
+
+/**
+ * Keep the source text of the current token.
+ *
+ * \param lexer  The lexer
+ * \return CSS_OK on success, appropriate error otherwise
+ */
+static css_error keep_source(css_lexer *lexer)
+{
+	parserutils_error perror;
+	const uint8_t *data;
+	size_t len;
+
+	if (lexer->forget) {
+		lexer->forget = false;
+		return CSS_OK;
+	}
+	if (lexer->source == NULL) {
+		perror = parserutils_buffer_create(&lexer->source);
+		if (perror != PARSERUTILS_OK)
+			return css_error_from_parserutils_error(perror);
+	}
+
+	perror = parserutils_inputstream_peek(lexer->input, 0, &data, &len);
+	if (perror == PARSERUTILS_OK)
+		perror = parserutils_buffer_append(lexer->source, data,
+				lexer->bytesReadForToken);
+
+	return css_error_from_parserutils_error(perror);
 }
 
 /**
@@ -555,15 +615,16 @@ css_error CDCOrIdentOrFunctionOrNPD(css_lexer *lexer, css_token **token)
 	enum { Initial = 0, Escape = 1, Gt = 2 };
 
 	/* CDC = "-->"
-	 * IDENT = [-]? nmstart nmchar*
-	 * FUNCTION = [-]? nmstart nmchar* '('
+	 * IDENT = ([-]? nmstart | '--') nmchar*
+	 * FUNCTION = ([-]? nmstart | '--') nmchar* '('
 	 * NUMBER = num = [-+]? ([0-9]+ | [0-9]* '.' [0-9]+)
 	 * PERCENTAGE = num '%'
 	 * DIMENSION = num ident
 	 *
 	 * The first dash has been consumed. Thus, we must consume the next
 	 * character in the stream. If it's a dash, then we're dealing with
-	 * CDC. If it's a digit or dot, then we're dealing with NPD.
+	 * CDC or with IDENT/FUNCTION. If it's a digit or dot, then we're dealing
+	 * with NPD.
 	 * Otherwise, we're dealing with IDENT/FUNCTION.
 	 */
 
@@ -616,18 +677,14 @@ css_error CDCOrIdentOrFunctionOrNPD(css_lexer *lexer, css_token **token)
 	case Gt:
 		lexer->substate = Gt;
 
-		/* Ok, so we're dealing with CDC. Expect a '>' */
+		/* A '>' makes this CDC, anything else IDENT/FUNCTION */
 		perror = parserutils_inputstream_peek(lexer->input,
 				lexer->bytesReadForToken, &cptr, &clen);
 		if (perror != PARSERUTILS_OK && perror != PARSERUTILS_EOF)
 			return css_error_from_parserutils_error(perror);
 
 		if (perror == PARSERUTILS_EOF) {
-			/* CHAR is the only match here */
-			/* Remove the '-' we read above */
-			lexer->bytesReadForToken -= 1;
-			t->data.len -= 1;
-			return emitToken(lexer, CSS_TOKEN_CHAR, token);
+			return emitToken(lexer, CSS_TOKEN_IDENT, token);
 		}
 
 		c = *cptr;
@@ -637,10 +694,9 @@ css_error CDCOrIdentOrFunctionOrNPD(css_lexer *lexer, css_token **token)
 
 			t->type = CSS_TOKEN_CDC;
 		} else {
-			/* Remove the '-' we read above */
-			lexer->bytesReadForToken -= 1;
-			t->data.len -= 1;
-			t->type = CSS_TOKEN_CHAR;
+			lexer->state = sIDENT;
+			lexer->substate = 0;
+			return IdentOrFunction(lexer, token);
 		}
 		break;
 
@@ -1166,6 +1222,10 @@ start:
 
 	/* Advance past the input read for the previous token */
 	if (lexer->bytesReadForToken > 0) {
+		error = keep_source(lexer);
+		if (error != CSS_OK)
+			return error;
+
 		parserutils_inputstream_advance(
 				lexer->input, lexer->bytesReadForToken);
 		lexer->bytesReadForToken = 0;
@@ -1313,7 +1373,7 @@ css_error String(css_lexer *lexer, css_token **token)
 
 	/* EOF will be reprocessed in Start() */
 	return emitToken(lexer,
-			error == CSS_OK ? CSS_TOKEN_STRING
+			error != CSS_INVALID ? CSS_TOKEN_STRING
 					: CSS_TOKEN_INVALID_STRING,
 			token);
 }

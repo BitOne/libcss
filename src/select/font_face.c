@@ -27,7 +27,17 @@ static const css_font_face default_font_face = {
 	NULL,
 	NULL,
 	0,
-	{ (CSS_FONT_WEIGHT_NORMAL << 2) | CSS_FONT_STYLE_NORMAL }
+	CSS_FONT_STYLE_NORMAL,
+	{
+		.weights = { FLTTOFIX(400), FLTTOFIX(400) },
+		.widths = { FLTTOFIX(100), FLTTOFIX(100) },
+		.size_adjust = FLTTOFIX(100),
+		.ascent = -1,
+		.descent = -1,
+		.line_gap = -1
+	},
+	NULL,
+	0
 };
 
 /**
@@ -67,11 +77,19 @@ css_error css__font_face_destroy(css_font_face *font_face)
 	if (font_face == NULL)
 		return CSS_BADPARM;
 
-	lwc_string_unref(font_face->font_family);
+	if (font_face->font_family != NULL)
+		lwc_string_unref(font_face->font_family);
 
 	if (font_face->srcs != NULL)
 		font_faces_srcs_destroy(font_face);
 
+	if (font_face->details.features != NULL)
+		lwc_string_unref(font_face->details.features);
+	if (font_face->details.axes != NULL)
+		lwc_string_unref(font_face->details.axes);
+	if (font_face->details.language != NULL)
+		lwc_string_unref(font_face->details.language);
+	free(font_face->ranges);
 	free(font_face);
 
 	return CSS_OK;
@@ -93,7 +111,8 @@ css_error css__font_face_set_font_family(css_font_face *font_face,
 	if (font_face == NULL || font_family == NULL)
 		return CSS_BADPARM;
 
-	lwc_string_unref(font_face->font_family);
+	if (font_face->font_family != NULL)
+		lwc_string_unref(font_face->font_family);
 
 	font_face->font_family = lwc_string_ref(font_family);
 
@@ -127,18 +146,14 @@ css_error css_font_face_get_font_family(const css_font_face *font_face,
  */
 uint8_t css_font_face_font_style(const css_font_face *font_face)
 {
-	return font_face->bits[0] & 0x3;
+	return font_face->style;
 }
 
-/**
- * Get the weight of font for a font-face.
- *
- * \param src  The font-face
- * \return The style, as a css_font_weight_e
- */
-uint8_t css_font_face_font_weight(const css_font_face *font_face)
+/* exported function documented in libcss/font_face.h */
+const css_font_face_details *css_font_face_get_details(
+		const css_font_face *font_face)
 {
-	return (font_face->bits[0] >> 2) & 0xf;
+	return &font_face->details;
 }
 
 /**
@@ -245,4 +260,10 @@ css_error css__font_face_set_srcs(css_font_face *font_face,
 	return CSS_OK;
 }
 
-
+/* exported function documented in libcss/font_face.h */
+const uint32_t *css_font_face_ranges(const css_font_face *font_face,
+		uint32_t *count)
+{
+	*count = font_face->n_ranges;
+	return font_face->ranges;
+}

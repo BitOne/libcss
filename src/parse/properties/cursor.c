@@ -6,11 +6,46 @@
  */
 
 #include <string.h>
+#include <strings.h>
 
 #include "bytecode/bytecode.h"
 #include "bytecode/opcodes.h"
 #include "parse/properties/properties.h"
 #include "parse/properties/utils.h"
+
+/** Cursors of CSS 3 */
+static const struct {
+	const char *name;
+	uint16_t value;
+} more_cursors[] = {
+	{ "none", CURSOR_NONE },
+	{ "context-menu", CURSOR_CONTEXT_MENU },
+	{ "cell", CURSOR_CELL },
+	{ "vertical-text", CURSOR_VERTICAL_TEXT },
+	{ "alias", CURSOR_ALIAS },
+	{ "copy", CURSOR_COPY },
+	{ "no-drop", CURSOR_NO_DROP },
+	{ "not-allowed", CURSOR_NOT_ALLOWED },
+	{ "ew-resize", CURSOR_EW_RESIZE },
+	{ "ns-resize", CURSOR_NS_RESIZE },
+	{ "nesw-resize", CURSOR_NESW_RESIZE },
+	{ "nwse-resize", CURSOR_NWSE_RESIZE },
+	{ "col-resize", CURSOR_COL_RESIZE },
+	{ "row-resize", CURSOR_ROW_RESIZE },
+	{ "all-scroll", CURSOR_ALL_SCROLL },
+	{ "zoom-in", CURSOR_ZOOM_IN },
+	{ "zoom-out", CURSOR_ZOOM_OUT },
+	{ "grab", CURSOR_GRAB },
+	{ "grabbing", CURSOR_GRABBING },
+};
+
+/** Compare a string with a word, the case of letters does not matter. */
+static bool is_word(lwc_string *s, const char *word)
+{
+	return lwc_string_length(s) == strlen(word) &&
+			strncasecmp(lwc_string_data(s), word,
+			strlen(word)) == 0;
+}
 
 /**
  * Parse cursor
@@ -189,7 +224,16 @@ css_error css__parse_cursor(css_language *c,
 					&match) == lwc_error_ok && match)) {
 				error=CSS_APPEND(CURSOR_PROGRESS);
 			} else {
-				error =  CSS_INVALID;
+				error = CSS_INVALID;
+				for (size_t i = 0; i < sizeof(more_cursors) /
+						sizeof(more_cursors[0]); i++) {
+					if (is_word(token->idata,
+							more_cursors[i].name)) {
+						error = CSS_APPEND(
+							more_cursors[i].value);
+						break;
+					}
+				}
 			}
 		}
 

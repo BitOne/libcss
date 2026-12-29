@@ -56,9 +56,9 @@ css_error css__cascade_vertical_align(uint32_t opv, css_style *style,
 			value = CSS_VERTICAL_ALIGN_TEXT_BOTTOM;
 			break;
 		case VERTICAL_ALIGN_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_VERTICAL_ALIGN_SET;
+			css__read_calc(style, &length, &unit);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;

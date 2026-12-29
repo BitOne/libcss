@@ -35,8 +35,28 @@ css_error css__parse_opacity(css_language *c,
 	const css_token *token;
 	enum flag_value flag_value;
 
+	if (css__is_calc(c, parserutils_vector_peek(vector, *ctx))) {
+		css_fixed value;
+		uint32_t unit;
+
+		error = css__parse_calc_now(c, vector, ctx, &value, &unit);
+		if (error == CSS_OK && unit != UNIT_CALC_NUMBER)
+			error = CSS_INVALID;
+		if (error == CSS_OK)
+			error = css__stylesheet_style_appendOPV(result,
+					CSS_PROP_OPACITY, 0, OPACITY_SET);
+		if (error == CSS_OK)
+			error = css__stylesheet_style_append(result,
+					value < 0 ? 0 : value > INTTOFIX(1) ?
+					INTTOFIX(1) : value);
+		if (error != CSS_OK)
+			*ctx = orig_ctx;
+		return error;
+	}
+
 	token = parserutils_vector_iterate(vector, ctx);
-	if ((token == NULL) || ((token->type != CSS_TOKEN_IDENT) && (token->type != CSS_TOKEN_NUMBER))) {
+	if ((token == NULL) || ((token->type != CSS_TOKEN_IDENT) && (token->type != CSS_TOKEN_NUMBER) &&
+			(token->type != CSS_TOKEN_PERCENTAGE))) {
 		*ctx = orig_ctx;
 		return CSS_INVALID;
 	}
@@ -47,7 +67,8 @@ css_error css__parse_opacity(css_language *c,
 		error = css_stylesheet_style_flag_value(result, flag_value,
 				CSS_PROP_OPACITY);
 
-	} else if (token->type == CSS_TOKEN_NUMBER) {
+	} else if (token->type == CSS_TOKEN_NUMBER ||
+			token->type == CSS_TOKEN_PERCENTAGE) {
 		css_fixed num = 0;
 		size_t consumed = 0;
 
@@ -57,6 +78,9 @@ css_error css__parse_opacity(css_language *c,
 			*ctx = orig_ctx;
 			return CSS_INVALID;
 		}
+
+		if (token->type == CSS_TOKEN_PERCENTAGE)
+			num = FDIV(num, F_100);
 
 		/* Clamp to range [0,1] */
 		if (num < 0)

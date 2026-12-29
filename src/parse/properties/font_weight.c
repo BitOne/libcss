@@ -36,11 +36,20 @@ css_error css__parse_font_weight(css_language *c,
 	const css_token *token;
 	uint8_t flags = 0;
 	uint16_t value = 0;
+	css_fixed num = 0;
 	bool match;
 
-	/* NUMBER (100, 200, 300, 400, 500, 600, 700, 800, 900) |
+	/* NUMBER (1 to 1000) |
 	 * IDENT (normal, bold, bolder, lighter, inherit) */
 	token = parserutils_vector_iterate(vector, ctx);
+	if (css__is_calc(c, token)) {
+		error = css__parse_calc(c, vector, ctx, result,
+				buildOPV(CSS_PROP_FONT_WEIGHT, 0,
+				FONT_WEIGHT_CALC), UNIT_CALC_NUMBER);
+		if (error != CSS_OK)
+			*ctx = orig_ctx;
+		return error;
+	}
 	if (token == NULL || (token->type != CSS_TOKEN_IDENT &&
 			token->type != CSS_TOKEN_NUMBER)) {
 		*ctx = orig_ctx;
@@ -72,26 +81,19 @@ css_error css__parse_font_weight(css_language *c,
 
 	} else if (token->type == CSS_TOKEN_NUMBER) {
 		size_t consumed = 0;
-		css_fixed num = css__number_from_lwc_string(token->idata,
-				true, &consumed);
+		num = css__number_from_lwc_string(token->idata, false,
+				&consumed);
 		/* Invalid if there are trailing characters */
 		if (consumed != lwc_string_length(token->idata)) {
 			*ctx = orig_ctx;
 			return CSS_INVALID;
 		}
 
-		switch (FIXTOINT(num)) {
-		case 100: value = FONT_WEIGHT_100; break;
-		case 200: value = FONT_WEIGHT_200; break;
-		case 300: value = FONT_WEIGHT_300; break;
-		case 400: value = FONT_WEIGHT_400; break;
-		case 500: value = FONT_WEIGHT_500; break;
-		case 600: value = FONT_WEIGHT_600; break;
-		case 700: value = FONT_WEIGHT_700; break;
-		case 800: value = FONT_WEIGHT_800; break;
-		case 900: value = FONT_WEIGHT_900; break;
-		default: *ctx = orig_ctx; return CSS_INVALID;
+		if (num < INTTOFIX(1) || num > INTTOFIX(1000)) {
+			*ctx = orig_ctx;
+			return CSS_INVALID;
 		}
+		value = FONT_WEIGHT_SET;
 	} else if ((lwc_string_caseless_isequal(
 			token->idata, c->strings[NORMAL],
 			&match) == lwc_error_ok && match)) {
@@ -117,6 +119,8 @@ css_error css__parse_font_weight(css_language *c,
 					       CSS_PROP_FONT_WEIGHT,
 					       flags,
 					       value);
+	if (error == CSS_OK && value == FONT_WEIGHT_SET)
+		error = css__stylesheet_style_append(result, num);
 	if (error != CSS_OK)
 		*ctx = orig_ctx;
 

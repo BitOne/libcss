@@ -72,6 +72,16 @@ css_error css__lexer_destroy(css_lexer *lexer);
 css_error css__lexer_setopt(css_lexer *lexer, css_lexer_opttype type,
 		css_lexer_optparams *params);
 
+/**
+ * Get the source text of the tokens read before the current one.
+ *
+ * \param lexer  The lexer
+ * \param len    Updated to the length of the text
+ * \return The text since the last call of css__lexer_clear_source()
+ */
+const char *css__lexer_get_source(css_lexer *lexer, size_t *len);
+void css__lexer_clear_source(css_lexer *lexer, bool current);
+
 css_error css__lexer_get_token(css_lexer *lexer, css_token **token);
 
 #endif

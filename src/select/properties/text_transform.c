@@ -22,20 +22,9 @@ css_error css__cascade_text_transform(uint32_t opv, css_style *style,
 	UNUSED(style);
 
 	if (hasFlagValue(opv) == false) {
-		switch (getValue(opv)) {
-		case TEXT_TRANSFORM_CAPITALIZE:
-			value = CSS_TEXT_TRANSFORM_CAPITALIZE;
-			break;
-		case TEXT_TRANSFORM_UPPERCASE:
-			value = CSS_TEXT_TRANSFORM_UPPERCASE;
-			break;
-		case TEXT_TRANSFORM_LOWERCASE:
-			value = CSS_TEXT_TRANSFORM_LOWERCASE;
-			break;
-		case TEXT_TRANSFORM_NONE:
-			value = CSS_TEXT_TRANSFORM_NONE;
-			break;
-		}
+		value = getValue(opv);
+		if ((value & TEXT_TRANSFORM_CASE) == 0)
+			value |= CSS_TEXT_TRANSFORM_NONE;
 	}
 
 	if (css__outranks_existing(getOpcode(opv), isImportant(opv), state,

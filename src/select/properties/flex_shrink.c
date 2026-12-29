@@ -29,9 +29,9 @@ css_error css__cascade_flex_shrink(uint32_t opv, css_style *style,
 			advance_bytecode(style, sizeof(flex_shrink));
 			break;
 		case FLEX_SHRINK_CALC:
-			advance_bytecode(style, sizeof(unit));
-			advance_bytecode(style, sizeof(unit)); // TODO
-			return CSS_OK;
+			value = CSS_FLEX_SHRINK_SET;
+			flex_shrink = css__read_calc_number(style);
+			break;
 		default:
 			assert(0 && "Invalid value");
 			break;

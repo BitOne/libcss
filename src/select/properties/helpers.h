@@ -19,6 +19,18 @@ uint32_t generic_destroy_number(void *bytecode);
 css_error css__cascade_bg_border_color(uint32_t opv, css_style *style,
 		css_select_state *state,
 		css_error (*fun)(css_computed_style *, uint8_t, css_color));
+/**
+ * Read an expression from the bytecode, after its opcode.
+ *
+ * \param style  The style, advanced
+ * \param value  Set to the value, or to the number of the expression
+ * \param unit   Set to the unit, as for css__parse_calc_now()
+ */
+void css__read_calc(css_style *style, css_fixed *value, uint32_t *unit);
+
+/** Read an expression that is a number from the bytecode. */
+css_fixed css__read_calc_number(css_style *style);
+
 css_error css__cascade_uri_none(uint32_t opv, css_style *style,
 		css_select_state *state,
 		css_error (*fun)(css_computed_style *, uint8_t,
@@ -34,15 +46,15 @@ css_error css__cascade_length_auto(uint32_t opv, css_style *style,
 		css_select_state *state,
 		css_error (*fun)(css_computed_style *, uint8_t, css_fixed,
 				css_unit));
-css_error css__cascade_length_auto_calc(uint32_t opv, css_style *style,
-		css_select_state *state,
-		css_error (*fun)(css_computed_style *, uint8_t, css_fixed_or_calc,
-				css_unit));
 css_error css__cascade_length_normal(uint32_t opv, css_style *style,
 		css_select_state *state,
 		css_error (*fun)(css_computed_style *, uint8_t, css_fixed,
 				css_unit));
 css_error css__cascade_gap(uint32_t opv, css_style *style,
+		css_select_state *state,
+		css_error (*fun)(css_computed_style *, uint8_t, css_fixed,
+				css_unit));
+css_error css__cascade_size(uint32_t opv, css_style *style,
 		css_select_state *state,
 		css_error (*fun)(css_computed_style *, uint8_t, css_fixed,
 				css_unit));
@@ -101,6 +113,9 @@ static inline css_error css__copy_lwc_string_array(
 	return CSS_OK;
 }
 
+/** Get the computed value for a value of op_list_style_type. */
+uint8_t css__to_list_style_type(uint32_t value);
+
 /** Copy NULL-name terminated array of css_computed_counter items. */
 static inline css_error css__copy_computed_counter_array(
 		bool ref,
@@ -125,9 +140,10 @@ static inline css_error css__copy_computed_counter_array(
 			for (size_t i = 0; i < count; i++) {
 				copy[i].name = lwc_string_ref(orig[i].name);
 				copy[i].value = orig[i].value;
+				copy[i].reversed = orig[i].reversed;
+				copy[i].automatic = orig[i].automatic;
 			}
-			copy[count].name = NULL;
-			copy[count].value = 0;
+			memset(&copy[count], 0, sizeof(*copy));
 		} else {
 			memcpy(copy, orig, (count + 1) * sizeof(*copy));
 		}
@@ -177,6 +193,10 @@ static inline css_error css__copy_computed_content_item_array(
 							orig[i].data.counter.name);
 					copy[i].data.counter.style =
 							orig[i].data.counter.style;
+					copy[i].data.counter.text =
+							orig[i].data.counter.text;
+					if (copy[i].data.counter.text != NULL)
+						lwc_string_ref(copy[i].data.counter.text);
 					break;
 				case CSS_COMPUTED_CONTENT_COUNTERS:
 					copy[i].data.counters.name = lwc_string_ref(
@@ -185,6 +205,10 @@ static inline css_error css__copy_computed_content_item_array(
 							orig[i].data.counters.sep);
 					copy[i].data.counters.style =
 							orig[i].data.counters.style;
+					copy[i].data.counters.text =
+							orig[i].data.counters.text;
+					if (copy[i].data.counters.text != NULL)
+						lwc_string_ref(copy[i].data.counters.text);
 					break;
 				default:
 					break;

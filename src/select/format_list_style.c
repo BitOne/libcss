@@ -5,6 +5,10 @@
  * Copyright 2021 Vincent Sanders <vince@netsurf-browser.org>
  */
 
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include "select/propget.h"
 #include "utils/utils.h"
 
@@ -129,16 +133,17 @@ copy_symbol(char *buf, const size_t buflen, size_t pos, const symbol_t symbol)
  */
 static size_t
 nval_to_symbols(struct numeric *nval,
-		const struct list_counter_style *cstyle,
+		const struct list_counter_style *cstyle, bool affixes,
 		char *buf, const size_t buflen)
 {
 	size_t oidx = 0;
 	size_t aidx; /* numeral index */
-	const char *suffix = "."; /* default sufffix string */
+	size_t used = nval->used + (nval->negative ? 1 : 0);
+	const char *suffix = ". "; /* default sufffix string */
 	const char *negative_pre = "-"; /* default negative string */
 
 	/* prefix */
-	if (cstyle->prefix != NULL) {
+	if (affixes && cstyle->prefix != NULL) {
 		oidx += copy_string(buf, buflen, oidx, cstyle->prefix);
 	}
 
@@ -151,9 +156,9 @@ nval_to_symbols(struct numeric *nval,
 	}
 
 	/* add padding if required */
-	if (nval->used < cstyle->pad.length) {
+	if (used < cstyle->pad.length) {
 		size_t pidx; /* padding index */
-		for (pidx = cstyle->pad.length - nval->used; pidx > 0; pidx--) {
+		for (pidx = cstyle->pad.length - used; pidx > 0; pidx--) {
 			oidx += copy_symbol(buf, buflen, oidx,
 					cstyle->pad.value);
 		}
@@ -171,6 +176,9 @@ nval_to_symbols(struct numeric *nval,
 	}
 
 	/* suffix */
+	if (affixes == false) {
+		return oidx;
+	}
 	if (cstyle->suffix != NULL) {
 		suffix = cstyle->suffix;
 	}
@@ -210,7 +218,7 @@ calc_numeric_system(int value,
 
 	if (value < 0) {
 		nval->negative = true;
-		value = abs(value);
+		value = value == INT_MIN ? INT_MAX : -value;
 	} else {
 		nval->negative = false;
 	}
@@ -323,7 +331,7 @@ calc_additive_system(int value,
 	/* negative values */
 	if (value < 0) {
 		nval->negative = true;
-		value = abs(value);
+		value = value == INT_MIN ? INT_MAX : -value;
 	} else {
 		nval->negative = false;
 	}
@@ -471,6 +479,52 @@ calc_roman_system(int value,
 	nval->used = k;
 	nval->negative = false;
 
+	return CSS_OK;
+}
+
+
+/**
+ * Generate the digits of a Chinese number.
+ *
+ * Symbols 0 to 9 are the digits, 10 to 12 are the markers for ten, hundred and
+ * thousand. A style with 14 items leaves out the digit of 10 to 19.
+ */
+static css_error
+calc_chinese_system(int value,
+		    const struct list_counter_style *cstyle,
+		    struct numeric *nval)
+{
+	static const int unit[] = { 1, 10, 100, 1000 };
+	bool zero = false, some = false;
+	int place, digit;
+
+	if (value < cstyle->range.start || value > cstyle->range.end) {
+		return CSS_INVALID;
+	}
+	nval->negative = value < 0;
+	nval->used = 0;
+	value = value == INT_MIN ? INT_MAX : -value;
+	if (value == 0) {
+		nval->val[nval->used++] = 0;
+	}
+	for (place = 3; place >= 0; place--) {
+		digit = value / unit[place] % 10;
+		if (digit == 0) {
+			zero = some;
+			continue;
+		}
+		if (zero) {
+			nval->val[nval->used++] = 0;
+		}
+		if (place != 1 || digit != 1 || some || cstyle->items != 14) {
+			nval->val[nval->used++] = digit;
+		}
+		if (place > 0) {
+			nval->val[nval->used++] = 9 + place;
+		}
+		zero = false;
+		some = true;
+	}
 	return CSS_OK;
 }
 
@@ -1078,11 +1132,88 @@ static const struct list_counter_style lcs_korean_hanja_formal = {
 };
 
 
+static const symbol_t simp_chinese_informal_symbols[] = {
+	"零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "百", "千",
+	""
+};
+static const struct list_counter_style lcs_simp_chinese_informal = {
+	.name = "simp-chinese-informal",
+	.system = calc_chinese_system,
+	.fallback = &lcs_cjk_decimal,
+	.symbols = simp_chinese_informal_symbols,
+	.items = (sizeof(simp_chinese_informal_symbols) / SYMBOL_SIZE),
+	.range = { .start = -9999, .end = 9999 },
+	.negative = { .pre = "负" },
+	.suffix = "\xE3\x80\x81",
+};
+
+static const symbol_t trad_chinese_informal_symbols[] = {
+	"零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "百", "千",
+	""
+};
+static const struct list_counter_style lcs_trad_chinese_informal = {
+	.name = "trad-chinese-informal",
+	.system = calc_chinese_system,
+	.fallback = &lcs_cjk_decimal,
+	.symbols = trad_chinese_informal_symbols,
+	.items = (sizeof(trad_chinese_informal_symbols) / SYMBOL_SIZE),
+	.range = { .start = -9999, .end = 9999 },
+	.negative = { .pre = "負" },
+	.suffix = "\xE3\x80\x81",
+};
+
+static const symbol_t simp_chinese_formal_symbols[] = {
+	"零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖", "拾", "佰", "仟"
+};
+static const struct list_counter_style lcs_simp_chinese_formal = {
+	.name = "simp-chinese-formal",
+	.system = calc_chinese_system,
+	.fallback = &lcs_cjk_decimal,
+	.symbols = simp_chinese_formal_symbols,
+	.items = (sizeof(simp_chinese_formal_symbols) / SYMBOL_SIZE),
+	.range = { .start = -9999, .end = 9999 },
+	.negative = { .pre = "负" },
+	.suffix = "\xE3\x80\x81",
+};
+
+static const symbol_t trad_chinese_formal_symbols[] = {
+	"零", "壹", "貳", "參", "肆", "伍", "陸", "柒", "捌", "玖", "拾", "佰", "仟"
+};
+static const struct list_counter_style lcs_trad_chinese_formal = {
+	.name = "trad-chinese-formal",
+	.system = calc_chinese_system,
+	.fallback = &lcs_cjk_decimal,
+	.symbols = trad_chinese_formal_symbols,
+	.items = (sizeof(trad_chinese_formal_symbols) / SYMBOL_SIZE),
+	.range = { .start = -9999, .end = 9999 },
+	.negative = { .pre = "負" },
+	.suffix = "\xE3\x80\x81",
+};
+
+static const symbol_t disclosure_open_symbols[] = { "\xE2\x96\xBC"}; /* 25BC */
+static const struct list_counter_style lcs_disclosure_open = {
+	.name = "disclosure-open",
+	.system = calc_cyclic_system,
+	.symbols = disclosure_open_symbols,
+	.items = 1,
+	.suffix = " ",
+};
+
+static const symbol_t disclosure_closed_symbols[] = { "\xE2\x96\xBA"}; /* 25BA */
+static const struct list_counter_style lcs_disclosure_closed = {
+	.name = "disclosure-closed",
+	.system = calc_cyclic_system,
+	.symbols = disclosure_closed_symbols,
+	.items = 1,
+	.suffix = " ",
+};
+
+
 
 static const struct list_counter_style *
-counter_style_from_computed_style(const css_computed_style *style)
+counter_style_from_type(uint8_t type)
 {
-	switch (get_list_style_type(style)) {
+	switch (type) {
 	case CSS_LIST_STYLE_TYPE_DISC:
 		return &lcs_disc;
 	case CSS_LIST_STYLE_TYPE_CIRCLE:
@@ -1183,22 +1314,117 @@ counter_style_from_computed_style(const css_computed_style *style)
 		return &lcs_korean_hanja_informal;
 	case CSS_LIST_STYLE_TYPE_KOREAN_HANJA_FORMAL:
 		return &lcs_korean_hanja_formal;
+	case CSS_LIST_STYLE_TYPE_SIMP_CHINESE_INFORMAL:
+		return &lcs_simp_chinese_informal;
+	case CSS_LIST_STYLE_TYPE_SIMP_CHINESE_FORMAL:
+		return &lcs_simp_chinese_formal;
+	case CSS_LIST_STYLE_TYPE_TRAD_CHINESE_INFORMAL:
+		return &lcs_trad_chinese_informal;
+	case CSS_LIST_STYLE_TYPE_TRAD_CHINESE_FORMAL:
+		return &lcs_trad_chinese_formal;
+	case CSS_LIST_STYLE_TYPE_DISCLOSURE_OPEN:
+		return &lcs_disclosure_open;
+	case CSS_LIST_STYLE_TYPE_DISCLOSURE_CLOSED:
+		return &lcs_disclosure_closed;
+	case CSS_LIST_STYLE_TYPE_NAMED:
+		return &lcs_decimal;
 	}
 	return NULL;
 }
 
 
-/* exported interface defined in select.h */
-css_error css_computed_format_list_style(
-		const css_computed_style *style,
-		int value,
-		char *buffer,
-		size_t buffer_length,
+/** Find a string of symbols(). Returns NULL if there are not so many. */
+static const char *find_symbol(const char *s, int number, size_t *length)
+{
+	const char *start;
+
+	while ((s = strchr(s, '"')) != NULL) {
+		start = ++s;
+		while (*s != '\0' && *s != '"')
+			s += *s == '\\' && s[1] != '\0' ? 2 : 1;
+		*length = s - start;
+		if (number-- == 0)
+			return start;
+		if (*s == '"')
+			s++;
+	}
+	return NULL;
+}
+
+/** Add a string of symbols() to a buffer. Returns the bytes needed. */
+static size_t add_symbol(char *buf, size_t buflen, size_t pos,
+		const char *text, int number)
+{
+	size_t length, i, used = 0;
+	const char *s = find_symbol(text, number, &length);
+
+	for (i = 0; s != NULL && i < length; i++) {
+		if (s[i] == '\\' && i + 1 < length)
+			i++;
+		if (pos + used < buflen)
+			buf[pos + used] = s[i];
+		used++;
+	}
+	return used;
+}
+
+/**
+ * Format a number with symbols().
+ *
+ * \return bytes needed, or 0 if the symbols have nothing for the number
+ */
+static size_t format_symbols(const char *text, int value, char *buffer,
+		size_t buffer_length)
+{
+	int digits[32], count = 0, used = 0, i;
+	const char *system = text + strlen("symbols(");
+	size_t length, pos = 0;
+	bool negative = value < 0;
+	int64_t v = value;
+
+	while (find_symbol(text, count, &length) != NULL)
+		count++;
+	if (count == 0)
+		return 0;
+	if (system[0] == 'c')
+		return add_symbol(buffer, buffer_length, 0, text,
+				(int) (((v - 1) % count + count) % count));
+	if (system[0] == 'f')
+		return value < 1 || value > count ? 0 : add_symbol(buffer,
+				buffer_length, 0, text, value - 1);
+	if (system[0] == '"') {
+		if (value < 1 || value > 1000)
+			return 0;
+		for (i = 0; i <= (value - 1) / count; i++)
+			pos += add_symbol(buffer, buffer_length, pos, text,
+					(value - 1) % count);
+		return pos;
+	}
+	if (count < 2 || (system[0] == 'a' && value < 1))
+		return 0;
+	v = negative ? -v : v;
+	do {
+		if (system[0] == 'a')
+			v--;
+		digits[used++] = v % count;
+		v /= count;
+	} while (v > 0);
+	if (negative)
+		pos += copy_string(buffer, buffer_length, pos, "-");
+	while (used > 0)
+		pos += add_symbol(buffer, buffer_length, pos, text,
+				digits[--used]);
+	return pos;
+}
+
+/* exported interface defined in computed.h */
+css_error css_format_counter(uint8_t type, lwc_string *text, int value,
+		bool affixes, char *buffer, size_t buffer_length,
 		size_t *format_length)
 {
 	css_error res = CSS_INVALID;
 	const struct list_counter_style *cstyle;
-	uint8_t aval[20];
+	uint8_t aval[40];
 	struct numeric nval = {
 		.val = aval,
 		.len = sizeof(aval),
@@ -1206,8 +1432,20 @@ css_error css_computed_format_list_style(
 		.negative = false
 	};
 
+	if (type == CSS_LIST_STYLE_TYPE_NAMED && text != NULL && strncmp(
+			lwc_string_data(text), "symbols(", 8) == 0) {
+		*format_length = format_symbols(lwc_string_data(text), value,
+				buffer, buffer_length);
+		if (*format_length > 0) {
+			if (affixes)
+				*format_length += copy_string(buffer,
+						buffer_length, *format_length,
+						" ");
+			return CSS_OK;
+		}
+	}
 
-	cstyle = counter_style_from_computed_style(style);
+	cstyle = counter_style_from_type(type);
 	while (cstyle != NULL) {
 		res = cstyle->system(value, cstyle, &nval);
 
@@ -1216,6 +1454,7 @@ css_error css_computed_format_list_style(
 			/* system sucessfully generated numeric values */
 			*format_length = nval_to_symbols(&nval,
 							 cstyle,
+							 affixes,
 							 buffer,
 							 buffer_length);
 			break;
@@ -1226,4 +1465,19 @@ css_error css_computed_format_list_style(
 	}
 
 	return res;
+}
+
+/* exported interface defined in select.h */
+css_error css_computed_format_list_style(
+		const css_computed_style *style,
+		int value,
+		char *buffer,
+		size_t buffer_length,
+		size_t *format_length)
+{
+	lwc_string *text;
+	uint8_t type = get_list_style_type(style, &text);
+
+	return css_format_counter(type, text, value, true, buffer,
+			buffer_length, format_length);
 }

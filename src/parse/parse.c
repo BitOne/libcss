@@ -55,20 +55,16 @@ enum {
 	sDeclaration = 10,
 	sDeclList = 11,
 	sDeclListEnd = 12,
-	sProperty = 13,
-	sValue0 = 14,
-	sValue1 = 15,
-	sValue = 16,
-	sAny0 = 17,
-	sAny1 = 18,
-	sAny = 19,
-	sMalformedDecl = 20,
-	sMalformedSelector = 21,
-	sMalformedAtRule = 22,
-	sInlineStyle = 23,
-	sISBody0 = 24,
-	sISBody = 25,
-	sMediaQuery = 26,
+	sAny0 = 13,
+	sAny1 = 14,
+	sAny = 15,
+	sMalformedSelector = 16,
+	sMalformedAtRule = 17,
+	sInlineStyle = 18,
+	sISBody0 = 19,
+	sISBody = 20,
+	sMediaQuery = 21,
+	sCustomValue = 22,
 };
 
 /**
@@ -132,20 +128,19 @@ static css_error parseSelector(css_parser *parser);
 static css_error parseDeclaration(css_parser *parser);
 static css_error parseDeclList(css_parser *parser);
 static css_error parseDeclListEnd(css_parser *parser);
-static css_error parseProperty(css_parser *parser);
-static css_error parseValue0(css_parser *parser);
-static css_error parseValue1(css_parser *parser);
-static css_error parseValue(css_parser *parser);
 static css_error parseAny0(css_parser *parser);
 static css_error parseAny1(css_parser *parser);
 static css_error parseAny(css_parser *parser);
-static css_error parseMalformedDeclaration(css_parser *parser);
 static css_error parseMalformedSelector(css_parser *parser);
 static css_error parseMalformedAtRule(css_parser *parser);
 static css_error parseInlineStyle(css_parser *parser);
 static css_error parseISBody0(css_parser *parser);
 static css_error parseISBody(css_parser *parser);
 static css_error parseMediaQuery(css_parser *parser);
+static css_error parseCustomValue(css_parser *parser);
+static bool isCustomProperty(css_parser *parser);
+static bool isChar(const css_token *token, char c);
+static void clearOpenItems(css_parser *parser);
 
 static void discard_tokens(css_parser *parser);
 
@@ -166,20 +161,16 @@ static css_error (*parseFuncs[])(css_parser *parser) = {
 	parseDeclaration,
 	parseDeclList,
 	parseDeclListEnd,
-	parseProperty,
-	parseValue0,
-	parseValue1,
-	parseValue,
 	parseAny0,
 	parseAny1,
 	parseAny,
-	parseMalformedDeclaration,
 	parseMalformedSelector,
 	parseMalformedAtRule,
 	parseInlineStyle,
 	parseISBody0,
 	parseISBody,
 	parseMediaQuery,
+	parseCustomValue,
 };
 
 /**
@@ -389,6 +380,25 @@ const char *css__parser_read_charset(css_parser *parser,
 bool css__parser_quirks_permitted(css_parser *parser)
 {
 	return parser->quirks;
+}
+
+/**
+ * Get the source text around the tokens of an event.
+ *
+ * \param parser  The parser
+ * \param len     Updated to the length of the text
+ * \return Text that starts at or a little before the tokens and has all of
+ *         them
+ */
+const char *css__parser_get_source(css_parser *parser, size_t *len)
+{
+	return css__lexer_get_source(parser->lexer, len);
+}
+
+/** Tell if the start of a block follows the tokens of an event. */
+bool css__parser_before_block(css_parser *parser)
+{
+	return parser->pushback != NULL && isChar(parser->pushback, '{');
 }
 
 /******************************************************************************
@@ -1347,6 +1357,17 @@ css_error parseBlockContent(css_parser *parser)
 			if (error != CSS_OK)
 				return error;
 
+			if (isCustomProperty(parser)) {
+				parser_state to = { sCustomValue, Initial };
+				parser_state subsequent =
+						{ sBlockContent, Initial };
+
+				if (token->type != CSS_TOKEN_CHAR &&
+						token->type != CSS_TOKEN_EOF)
+					return transition(parser, to,
+							subsequent);
+			}
+
 			if (token->type == CSS_TOKEN_ATKEYWORD) {
 				state->substate = WS;
 			} else if (token->type == CSS_TOKEN_CHAR) {
@@ -1361,6 +1382,16 @@ css_error parseBlockContent(css_parser *parser)
 					error = pushBack(parser, token);
 					if (error != CSS_OK)
 						return error;
+
+					if (emit(parser, CSS_PARSER_IN_STYLE,
+							NULL, false) ==
+							CSS_OK) {
+						to.state = sDeclaration;
+						to.substate = 1;
+						clearOpenItems(parser);
+						return transition(parser, to,
+								subsequent);
+					}
 
 #if !defined(NDEBUG) && defined(DEBUG_EVENTS)
 					parserutils_vector_dump(parser->tokens,
@@ -1497,34 +1528,149 @@ css_error parseSelector(css_parser *parser)
 	return done(parser);
 }
 
-css_error parseDeclaration(css_parser *parser)
+/**
+ * Test if the tokens are the start of a custom property.
+ *
+ * \param parser  The parser
+ * \return Whether the first token is a name that starts with two dashes
+ */
+static bool isCustomProperty(css_parser *parser)
 {
-	enum { Initial = 0, Colon = 1, WS = 2, AfterValue1 = 3 };
+	const css_token *token = parserutils_vector_peek(parser->tokens, 0);
+
+	if (token != NULL && token->type == CSS_TOKEN_S)
+		token = parserutils_vector_peek(parser->tokens, 1);
+
+	return token != NULL && token->type == CSS_TOKEN_IDENT &&
+			lwc_string_length(token->idata) >= 2 &&
+			lwc_string_data(token->idata)[0] == '-' &&
+			lwc_string_data(token->idata)[1] == '-';
+}
+
+/**
+ * Read the value of a custom property, which may be almost anything.
+ *
+ * It ends before a ';' or '}' outside of brackets.
+ */
+css_error parseCustomValue(css_parser *parser)
+{
+	enum { Initial = 0, Go = 1 };
 	parser_state *state = parserutils_stack_get_current(parser->states);
 	const css_token *token;
 	css_error error;
+	char *want;
+	char c;
 
-	/* declaration -> property ':' ws value1 */
-
-	switch (state->substate) {
-	case Initial:
-	{
-		parser_state to = { sProperty, Initial };
-		parser_state subsequent = { sDeclaration, Colon };
-
-		discard_tokens(parser);
-
-		return transition(parser, to, subsequent);
+	if (state->substate == Initial) {
+		while (parserutils_stack_pop(parser->open_items, NULL) ==
+				PARSERUTILS_OK)
+			;
+		state->substate = Go;
 	}
-	case Colon:
-		if (parser->parseError) {
-			parser_state to = { sMalformedDecl, Initial };
 
-			parser->parseError = false;
+	while (1) {
+		error = getToken(parser, &token);
+		if (error != CSS_OK)
+			return error;
 
-			return transitionNoRet(parser, to);
+		if (token->type == CSS_TOKEN_EOF)
+			break;
+
+		if (token->type == CSS_TOKEN_FUNCTION) {
+			parserutils_stack_push(parser->open_items, &")"[0]);
+			continue;
 		}
 
+		if (token->type != CSS_TOKEN_CHAR ||
+				lwc_string_length(token->idata) != 1)
+			continue;
+
+		c = lwc_string_data(token->idata)[0];
+		want = parserutils_stack_get_current(parser->open_items);
+
+		if (want == NULL && (c == ';' || c == '}'))
+			break;
+
+		if (c == '(' || c == '[' || c == '{')
+			parserutils_stack_push(parser->open_items,
+					&(c == '(' ? ")" :
+					c == '[' ? "]" : "}")[0]);
+		else if (want != NULL && c == *want)
+			parserutils_stack_pop(parser->open_items, NULL);
+	}
+
+	while (parserutils_stack_pop(parser->open_items, NULL) ==
+			PARSERUTILS_OK)
+		;
+
+	error = pushBack(parser, token);
+	if (error != CSS_OK)
+		return error;
+
+	return done(parser);
+}
+
+/** Test if a token is one character. */
+static bool isChar(const css_token *token, char c)
+{
+	return token->type == CSS_TOKEN_CHAR && token->idata != NULL &&
+			lwc_string_length(token->idata) == 1 &&
+			lwc_string_data(token->idata)[0] == c;
+}
+
+/** Test if the tokens read are a property, a colon and a value. */
+static bool isDeclaration(css_parser *parser)
+{
+	const css_token *token;
+	int32_t ctx = 0;
+
+	token = parserutils_vector_iterate(parser->tokens, &ctx);
+	if (token != NULL && token->type == CSS_TOKEN_S)
+		token = parserutils_vector_iterate(parser->tokens, &ctx);
+	if (token == NULL || token->type != CSS_TOKEN_IDENT)
+		return false;
+	token = parserutils_vector_iterate(parser->tokens, &ctx);
+	if (token != NULL && token->type == CSS_TOKEN_S)
+		token = parserutils_vector_iterate(parser->tokens, &ctx);
+	if (token == NULL || isChar(token, ':') == false)
+		return false;
+	if (isCustomProperty(parser))
+		return true;
+	token = parserutils_vector_iterate(parser->tokens, &ctx);
+	if (token != NULL && token->type == CSS_TOKEN_S)
+		token = parserutils_vector_iterate(parser->tokens, &ctx);
+	return token != NULL;
+}
+
+/** Forget the open brackets. */
+static void clearOpenItems(css_parser *parser)
+{
+	while (parserutils_stack_pop(parser->open_items, NULL) ==
+			PARSERUTILS_OK)
+		;
+}
+
+/**
+ * Read a declaration or a nested rule.
+ *
+ * A declaration ends before a ';' or '}' outside of brackets. What has a
+ * block outside of brackets is a nested rule and ends after that block.
+ */
+css_error parseDeclaration(css_parser *parser)
+{
+	enum { Initial = 0, Go = 1, Block = 2, WS = 3 };
+	parser_state *state = parserutils_stack_get_current(parser->states);
+	const css_token *token;
+	css_error error;
+	char *want;
+
+	if (state->substate == Initial) {
+		discard_tokens(parser);
+		clearOpenItems(parser);
+		state->substate = Go;
+	}
+
+	while (state->substate != WS) {
 		error = getToken(parser, &token);
 		if (error != CSS_OK)
 			return error;
@@ -1533,55 +1679,57 @@ css_error parseDeclaration(css_parser *parser)
 			error = pushBack(parser, token);
 			if (error != CSS_OK)
 				return error;
-
-			return done(parser);
+			if (state->substate == Go)
+				break;
+			state->substate = WS;
+			continue;
 		}
 
-		if (token->type != CSS_TOKEN_CHAR ||
-				lwc_string_length(token->idata) != 1 ||
-				lwc_string_data(token->idata)[0] != ':') {
-			/* parse error -- expected : */
-			parser_state to = { sMalformedDecl, Initial };
+		if (token->type == CSS_TOKEN_FUNCTION) {
+			parserutils_stack_push(parser->open_items, &")"[0]);
+			continue;
+		}
+		if (token->type != CSS_TOKEN_CHAR)
+			continue;
 
+		want = parserutils_stack_get_current(parser->open_items);
+		if (want == NULL && (isChar(token, ';') ||
+				isChar(token, '}'))) {
 			error = pushBack(parser, token);
 			if (error != CSS_OK)
 				return error;
-
-			return transitionNoRet(parser, to);
+			break;
 		}
 
-		state->substate = WS;
-		/* Fall through */
-	case WS:
-	{
-		parser_state to = { sValue1, Initial };
-		parser_state subsequent = { sDeclaration, AfterValue1 };
+		if (isChar(token, '(')) {
+			parserutils_stack_push(parser->open_items, &")"[0]);
+		} else if (isChar(token, '[')) {
+			parserutils_stack_push(parser->open_items, &"]"[0]);
+		} else if (isChar(token, '{')) {
+			if (want == NULL && isCustomProperty(parser) == false)
+				state->substate = Block;
+			parserutils_stack_push(parser->open_items, &"}"[0]);
+		} else if (want != NULL && isChar(token, *want)) {
+			parserutils_stack_pop(parser->open_items, NULL);
+			if (state->substate == Block &&
+					parserutils_stack_get_current(
+					parser->open_items) == NULL)
+				state->substate = WS;
+		}
+	}
 
+	if (state->substate == WS) {
 		error = eatWS(parser);
 		if (error != CSS_OK)
 			return error;
-
-		return transition(parser, to, subsequent);
-	}
-	case AfterValue1:
-		if (parser->parseError) {
-			parser_state to = { sMalformedDecl, Initial };
-
-			parser->parseError = false;
-
-			return transitionNoRet(parser, to);
-		}
-
-#if !defined(NDEBUG) && defined(DEBUG_EVENTS)
-		parserutils_vector_dump(parser->tokens, __func__, tprinter);
-#endif
+		error = emit(parser, CSS_PARSER_NESTED, parser->tokens, true);
+		discard_tokens(parser);
+	} else if (isDeclaration(parser)) {
 		error = emit(parser, CSS_PARSER_DECLARATION, parser->tokens,
 				true);
-		if (error != CSS_OK) {
-			return error;
-		}
-		break;
 	}
+	if (error != CSS_OK)
+		return error;
 
 	return done(parser);
 }
@@ -1612,15 +1760,17 @@ css_error parseDeclList(css_parser *parser)
 			return done(parser);
 		}
 
-		if (token->type != CSS_TOKEN_CHAR ||
-				lwc_string_length(token->idata) != 1 ||
-				(lwc_string_data(token->idata)[0] != '}' &&
-				lwc_string_data(token->idata)[0] != ';')) {
-			/* Should never happen */
-			assert(0 && "Expected ; or  }");
+		if (isChar(token, '}') == false &&
+				isChar(token, ';') == false) {
+			/* What follows a nested rule */
+			error = pushBack(parser, token);
+			if (error != CSS_OK)
+				return error;
+
+			return transitionNoRet(parser, to);
 		}
 
-		if (lwc_string_data(token->idata)[0] == '}') {
+		if (isChar(token, '}')) {
 			error = pushBack(parser, token);
 			if (error != CSS_OK)
 				return error;
@@ -1687,203 +1837,6 @@ css_error parseDeclListEnd(css_parser *parser)
 	}
 
 	return transitionNoRet(parser, to);
-}
-
-css_error parseProperty(css_parser *parser)
-{
-	enum { Initial = 0, WS = 1 };
-	parser_state *state = parserutils_stack_get_current(parser->states);
-	const css_token *token;
-	css_error error;
-
-	/* property -> IDENT ws */
-
-	switch (state->substate) {
-	case Initial:
-		error = getToken(parser, &token);
-		if (error != CSS_OK)
-			return error;
-
-		if (token->type == CSS_TOKEN_EOF) {
-			error = pushBack(parser, token);
-			if (error != CSS_OK)
-				return error;
-
-			return done(parser);
-		}
-
-		if (token->type != CSS_TOKEN_IDENT) {
-			/* parse error */
-			parser->parseError = true;
-
-			return done(parser);
-		}
-
-		state->substate = WS;
-		/* Fall through */
-	case WS:
-		error = eatWS(parser);
-		if (error != CSS_OK)
-			return error;
-
-		break;
-	}
-
-	return done(parser);
-}
-
-css_error parseValue1(css_parser *parser)
-{
-	enum { Initial = 0, AfterValue = 1 };
-	parser_state *state = parserutils_stack_get_current(parser->states);
-	parser_state to = { sValue0, Initial };
-	const css_token *token;
-	css_error error;
-
-	/* value1 -> value value0 */
-
-	switch (state->substate) {
-	case Initial:
-	{
-		parser_state to = { sValue, Initial };
-		parser_state subsequent = { sValue1, AfterValue };
-
-		error = getToken(parser, &token);
-		if (error != CSS_OK)
-			return error;
-
-		error = pushBack(parser, token);
-		if (error != CSS_OK)
-			return error;
-
-		/* Grammar ambiguity -- assume ';' or '}' mark end */
-		if (token->type == CSS_TOKEN_CHAR &&
-				lwc_string_length(token->idata) == 1 &&
-				(lwc_string_data(token->idata)[0] == ';' ||
-				lwc_string_data(token->idata)[0] == '}')) {
-			/* Parse error */
-			parser->parseError = true;
-
-			return done(parser);
-		}
-
-		return transition(parser, to, subsequent);
-	}
-	case AfterValue:
-		if (parser->parseError)
-			return done(parser);
-		break;
-	}
-
-	return transitionNoRet(parser, to);
-}
-
-css_error parseValue0(css_parser *parser)
-{
-	enum { Initial = 0, AfterValue = 1 };
-	parser_state *state = parserutils_stack_get_current(parser->states);
-	const css_token *token;
-	css_error error;
-
-	/* value0 -> value value0
-	 *        ->
-	 */
-
-	while (1) {
-		switch (state->substate) {
-		case Initial:
-		{
-			parser_state to = { sValue, Initial };
-			parser_state subsequent = { sValue0, AfterValue };
-
-			error = getToken(parser, &token);
-			if (error != CSS_OK)
-				return error;
-
-			error = pushBack(parser, token);
-			if (error != CSS_OK)
-				return error;
-
-			if (token->type == CSS_TOKEN_EOF)
-				return done(parser);
-
-			/* Grammar ambiguity -- assume ';' or '}' mark end */
-			if (token->type == CSS_TOKEN_CHAR &&
-					lwc_string_length(
-						token->idata) == 1 &&
-					(lwc_string_data(
-						token->idata)[0] == ';' ||
-					lwc_string_data(
-						token->idata)[0] == '}')) {
-				return done(parser);
-			}
-
-			return transition(parser, to, subsequent);
-		}
-		case AfterValue:
-			if (parser->parseError)
-				return done(parser);
-
-			state->substate = Initial;
-
-			break;
-		}
-	}
-
-	return done(parser);
-}
-
-css_error parseValue(css_parser *parser)
-{
-	enum { Initial = 0, WS = 1 };
-	parser_state *state = parserutils_stack_get_current(parser->states);
-	const css_token *token;
-	css_error error;
-
-	/* value  -> any
-	 *        -> block
-	 *        -> ATKEYWORD ws
-	 */
-
-	switch (state->substate) {
-	case Initial:
-		error = getToken(parser, &token);
-		if (error != CSS_OK)
-			return error;
-
-		if (token->type == CSS_TOKEN_ATKEYWORD) {
-			state->substate = WS;
-		} else if (token->type == CSS_TOKEN_CHAR &&
-				lwc_string_length(token->idata) == 1 &&
-				lwc_string_data(token->idata)[0] == '{') {
-			/* Grammar ambiguity. Assume block. */
-			parser_state to = { sBlock, Initial };
-
-			error = pushBack(parser, token);
-			if (error != CSS_OK)
-				return error;
-
-			return transitionNoRet(parser, to);
-		} else {
-			parser_state to = { sAny, Initial };
-
-			error = pushBack(parser, token);
-			if (error != CSS_OK)
-				return error;
-
-			return transitionNoRet(parser, to);
-		}
-
-		/* Fall through */
-	case WS:
-		error = eatWS(parser);
-		if (error != CSS_OK)
-			return error;
-
-		break;
-	}
-
-	return done(parser);
 }
 
 css_error parseAny0(css_parser *parser)
@@ -2035,6 +1988,8 @@ css_error parseAny(css_parser *parser)
 	 *     -> PREFIXMATCH ws
 	 *     -> SUFFIXMATCH ws
 	 *     -> SUBSTRINGMATCH ws
+	 *     -> CDO ws
+	 *     -> CDC ws
 	 *     -> FUNCTION ws any0 ')' ws
 	 *     -> '(' ws any0 ')' ws
 	 *     -> '[' ws any0 ']' ws
@@ -2060,6 +2015,8 @@ css_error parseAny(css_parser *parser)
 				token->type != CSS_TOKEN_PREFIXMATCH &&
 				token->type != CSS_TOKEN_SUFFIXMATCH &&
 				token->type != CSS_TOKEN_SUBSTRINGMATCH &&
+				token->type != CSS_TOKEN_CDO &&
+				token->type != CSS_TOKEN_CDC &&
 				token->type != CSS_TOKEN_FUNCTION) {
 			/* parse error */
 			parser->parseError = true;
@@ -2112,8 +2069,7 @@ css_error parseAny(css_parser *parser)
 			if (error != CSS_OK)
 				return error;
 
-			/* parse error */
-			parser->parseError = true;
+			parserutils_stack_pop(parser->open_items, NULL);
 
 			return done(parser);
 		}
@@ -2132,106 +2088,6 @@ css_error parseAny(css_parser *parser)
 		return transition(parser, to, subsequent);
 	}
 	}
-
-	return done(parser);
-}
-
-css_error parseMalformedDeclaration(css_parser *parser)
-{
-	enum { Initial = 0, Go = 1 };
-	parser_state *state = parserutils_stack_get_current(parser->states);
-	const css_token *token = NULL;
-	css_error error;
-
-	/* Malformed declaration: read everything up to the next ; or }
-	 * We must ensure that pairs of {}, (), [], are balanced */
-
-	switch (state->substate) {
-	case Initial:
-	{
-		/* Clear stack of open items */
-		while (parserutils_stack_pop(parser->open_items, NULL) ==
-				PARSERUTILS_OK)
-			;
-
-		state->substate = Go;
-	}
-	/* Fall through */
-	case Go:
-		while (1) {
-			char want;
-			char *match;
-			const char *data;
-			size_t len;
-
-			error = getToken(parser, &token);
-			if (error != CSS_OK)
-				return error;
-
-			if (token->type == CSS_TOKEN_EOF)
-				break;
-
-			if (token->type != CSS_TOKEN_CHAR)
-				continue;
-
-			len = lwc_string_length(token->idata);
-			data = lwc_string_data(token->idata);
-
-			if (len != 1 || (data[0] != '{' && data[0] != '}' &&
-					data[0] != '[' && data[0] != ']' &&
-					data[0] != '(' && data[0] != ')' &&
-					data[0] != ';'))
-				continue;
-
-			match = parserutils_stack_get_current(
-					parser->open_items);
-
-			/* If the stack is empty, then we're done if we've got
-			 * either a ';' or '}' */
-			if (match == NULL) {
-				if (data[0] == ';' || data[0] == '}')
-					break;
-			}
-
-			/* Regardless, if we've got a semicolon, ignore it */
-			if (data[0] == ';')
-				continue;
-
-			/* Get corresponding start tokens for end tokens */
-			switch (data[0]) {
-			case '}':
-				want = '{';
-				break;
-			case ']':
-				want = '[';
-				break;
-			case ')':
-				want = '(';
-				break;
-			default:
-				want = 0;
-				break;
-			}
-
-			/* Either pop off the stack, if we've matched the
-			 * current item, or push the start token on */
-			if (match != NULL && *match == want) {
-				parserutils_stack_pop(
-					parser->open_items, NULL);
-			} else if (want == 0) {
-				parserutils_stack_push(parser->open_items,
-						&data[0]);
-			}
-		}
-	}
-
-	/* Push the last token (';', '}' or EOF) back */
-	error = pushBack(parser, token);
-	if (error != CSS_OK)
-		return error;
-
-	/* Discard the tokens we've read */
-	discard_tokens(parser);
 
 	return done(parser);
 }
@@ -2671,6 +2527,7 @@ void discard_tokens(css_parser *parser)
 	}
 
 	parserutils_vector_clear(parser->tokens);
+	css__lexer_clear_source(parser->lexer, parser->pushback == NULL);
 }
 
 #ifndef NDEBUG

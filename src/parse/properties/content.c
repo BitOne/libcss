@@ -13,6 +13,179 @@
 #include "parse/properties/properties.h"
 #include "parse/properties/utils.h"
 
+/** Tell if a token is a certain word. */
+static bool is_keyword(css_language *c, const css_token *token, int string)
+{
+	bool match;
+
+	return (token->type == CSS_TOKEN_IDENT ||
+			token->type == CSS_TOKEN_FUNCTION) &&
+			lwc_string_caseless_isequal(token->idata,
+			c->strings[string], &match) == lwc_error_ok && match;
+}
+
+/** Take the next token if it is a certain character. */
+static bool take_char(const parserutils_vector *vector, int32_t *ctx, char ch)
+{
+	const css_token *token;
+
+	consumeWhitespace(vector, ctx);
+	token = parserutils_vector_peek(vector, *ctx);
+	if (token == NULL || tokenIsChar(token, ch) == false)
+		return false;
+	parserutils_vector_iterate(vector, ctx);
+	return true;
+}
+
+/** Write an item. The first one starts the value of the property. */
+static css_error put_item(css_style *result, bool *first, uint32_t value)
+{
+	css_error error = css__stylesheet_style_append(result, *first ?
+			buildOPV(CSS_PROP_CONTENT, 0, value) : value);
+
+	*first = false;
+	return error;
+}
+
+/** Write a string, the reference to it is given up. */
+static css_error put_string(css_language *c, css_style *result,
+		lwc_string *string)
+{
+	uint32_t number;
+	css_error error = css__stylesheet_string_add(c->sheet, string, &number);
+
+	return error != CSS_OK ? error :
+			css__stylesheet_style_append(result, number);
+}
+
+/** Parse counter() or counters() after its name. */
+static css_error take_counter(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result, bool *first, bool nested)
+{
+	const css_token *token;
+	lwc_string *name, *separator = NULL, *text = NULL;
+	uint16_t style = LIST_STYLE_TYPE_DECIMAL;
+	css_error error;
+
+	consumeWhitespace(vector, ctx);
+	token = parserutils_vector_iterate(vector, ctx);
+	if (token == NULL || css__is_custom_ident(c, token) == false)
+		return CSS_INVALID;
+	name = token->idata;
+	if (nested) {
+		if (take_char(vector, ctx, ',') == false)
+			return CSS_INVALID;
+		consumeWhitespace(vector, ctx);
+		token = parserutils_vector_iterate(vector, ctx);
+		if (token == NULL || token->type != CSS_TOKEN_STRING)
+			return CSS_INVALID;
+		separator = token->idata;
+	}
+	if (take_char(vector, ctx, ',')) {
+		consumeWhitespace(vector, ctx);
+		error = css__parse_counter_style(c, vector, ctx, &style,
+				&text);
+		if (error != CSS_OK)
+			return error;
+	}
+	if (take_char(vector, ctx, ')') == false) {
+		if (text != NULL)
+			lwc_string_unref(text);
+		return CSS_INVALID;
+	}
+	error = put_item(result, first, nested ? CONTENT_COUNTERS |
+			style << CONTENT_COUNTERS_STYLE_SHIFT :
+			CONTENT_COUNTER | style << CONTENT_COUNTER_STYLE_SHIFT);
+	if (error == CSS_OK)
+		error = put_string(c, result, lwc_string_ref(name));
+	if (error == CSS_OK && nested)
+		error = put_string(c, result, lwc_string_ref(separator));
+	if (error == CSS_OK && text != NULL)
+		return put_string(c, result, text);
+	if (text != NULL)
+		lwc_string_unref(text);
+	return error;
+}
+
+/** Parse attr() after its name. */
+static css_error take_attribute(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result, bool *first)
+{
+	const css_token *token;
+	css_error error;
+
+	consumeWhitespace(vector, ctx);
+	token = parserutils_vector_iterate(vector, ctx);
+	if (token == NULL || token->type != CSS_TOKEN_IDENT ||
+			take_char(vector, ctx, ')') == false)
+		return CSS_INVALID;
+	error = put_item(result, first, CONTENT_ATTR);
+	return error != CSS_OK ? error :
+			put_string(c, result, lwc_string_ref(token->idata));
+}
+
+/**
+ * Parse one item of the content property.
+ *
+ * \param c       Parsing context
+ * \param vector  Vector of tokens to process
+ * \param ctx     Pointer to vector iteration context
+ * \param result  Style to write to
+ * \param first   Whether nothing was written yet, updated
+ * \param alt     Whether the item is part of the alternative text
+ * \return CSS_OK on success, CSS_INVALID or CSS_NOMEM
+ */
+static css_error take_item(css_language *c, const parserutils_vector *vector,
+		int32_t *ctx, css_style *result, bool *first, bool alt)
+{
+	const css_token *token = parserutils_vector_peek(vector, *ctx);
+	lwc_string *image;
+	css_error error;
+
+	if (token->type == CSS_TOKEN_STRING) {
+		parserutils_vector_iterate(vector, ctx);
+		error = put_item(result, first, CONTENT_STRING);
+		return error != CSS_OK ? error : put_string(c, result,
+				lwc_string_ref(token->idata));
+	}
+	if (token->type == CSS_TOKEN_FUNCTION) {
+		bool nested = is_keyword(c, token, COUNTERS);
+
+		if (nested || is_keyword(c, token, COUNTER)) {
+			parserutils_vector_iterate(vector, ctx);
+			return take_counter(c, vector, ctx, result, first,
+					nested);
+		}
+		if (is_keyword(c, token, ATTR)) {
+			parserutils_vector_iterate(vector, ctx);
+			return take_attribute(c, vector, ctx, result, first);
+		}
+	}
+	if (alt)
+		return CSS_INVALID;
+	if (token->type == CSS_TOKEN_IDENT) {
+		parserutils_vector_iterate(vector, ctx);
+		if (is_keyword(c, token, OPEN_QUOTE))
+			return put_item(result, first, CONTENT_OPEN_QUOTE);
+		if (is_keyword(c, token, CLOSE_QUOTE))
+			return put_item(result, first, CONTENT_CLOSE_QUOTE);
+		if (is_keyword(c, token, NO_OPEN_QUOTE))
+			return put_item(result, first, CONTENT_NO_OPEN_QUOTE);
+		if (is_keyword(c, token, NO_CLOSE_QUOTE))
+			return put_item(result, first, CONTENT_NO_CLOSE_QUOTE);
+		return CSS_INVALID;
+	}
+	error = css__parse_any_image(c, vector, ctx, &image);
+	if (error != CSS_OK)
+		return error;
+	error = put_item(result, first, CONTENT_URI);
+	if (error == CSS_OK)
+		return put_string(c, result, image);
+	lwc_string_unref(image);
+	return error;
+}
 
 /**
  * Parse content
@@ -33,393 +206,48 @@ css_error css__parse_content(css_language *c,
 		css_style *result)
 {
 	int32_t orig_ctx = *ctx;
-	css_error error = CSS_INVALID;
-	const css_token *token;
+	css_error error = CSS_OK;
+	const css_token *token = parserutils_vector_peek(vector, *ctx);
 	enum flag_value flag_value;
-	bool match;
+	bool first = true, alt = false, some = false;
 
-	/* IDENT(normal, none, inherit) | [ ... ]+ */
-	token = parserutils_vector_iterate(vector, ctx);
-	if (token == NULL) {
-		*ctx = orig_ctx;
-		return error;
+	if (token == NULL)
+		return CSS_INVALID;
+	flag_value = get_css_flag_value(c, token);
+	if (flag_value != FLAG_VALUE__NONE || is_keyword(c, token, NORMAL) ||
+			(token->type == CSS_TOKEN_IDENT &&
+			is_keyword(c, token, NONE))) {
+		parserutils_vector_iterate(vector, ctx);
+		return flag_value != FLAG_VALUE__NONE ?
+				css_stylesheet_style_flag_value(result,
+				flag_value, CSS_PROP_CONTENT) :
+				css__stylesheet_style_appendOPV(result,
+				CSS_PROP_CONTENT, 0, is_keyword(c, token,
+				NONE) ? CONTENT_NONE : CONTENT_NORMAL);
 	}
 
-	flag_value = get_css_flag_value(c, token);
-
-	if (flag_value != FLAG_VALUE__NONE) {
-		error = css_stylesheet_style_flag_value(result, flag_value,
-				CSS_PROP_CONTENT);
-	} else if ((token->type == CSS_TOKEN_IDENT) &&
-		   (lwc_string_caseless_isequal(token->idata,
-						c->strings[NORMAL],
-						&match) == lwc_error_ok && match)) {
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_CONTENT, 0, CONTENT_NORMAL);
-	} else if ((token->type == CSS_TOKEN_IDENT) &&
-		   (lwc_string_caseless_isequal(token->idata,
-						c->strings[NONE],
-						&match) == lwc_error_ok && match)) {
-		error = css__stylesheet_style_appendOPV(result, CSS_PROP_CONTENT, 0, CONTENT_NONE);
-	} else {
-
-/* Macro to output the value marker, awkward because we need to check
- * first to determine how the value is constructed.
- */
-#define CSS_APPEND(CSSVAL) css__stylesheet_style_append(result, first?buildOPV(CSS_PROP_CONTENT, 0, CSSVAL):CSSVAL)
-
-		bool first = true;
-		int prev_ctx = orig_ctx;
-
-		/* [
-		 *   IDENT(open-quote, close-quote, no-open-quote,
-		 *         no-close-quote) |
-		 *   STRING |
-		 *   URI |
-		 *   FUNCTION(attr) IDENT ')' |
-		 *   FUNCTION(counter) IDENT IDENT? ')' |
-		 *   FUNCTION(counters) IDENT STRING IDENT? ')'
-		 * ]+
-		 */
-
-		while (token != NULL) {
-			if ((token->type == CSS_TOKEN_IDENT) &&
-			    (lwc_string_caseless_isequal(
-				    token->idata, c->strings[OPEN_QUOTE],
-				    &match) == lwc_error_ok && match)) {
-
-				error = CSS_APPEND(CONTENT_OPEN_QUOTE);
-
-			} else if (token->type == CSS_TOKEN_IDENT &&
-				   (lwc_string_caseless_isequal(
-					   token->idata, c->strings[CLOSE_QUOTE],
-					   &match) == lwc_error_ok && match)) {
-
-				error = CSS_APPEND(CONTENT_CLOSE_QUOTE);
-			} else if (token->type == CSS_TOKEN_IDENT &&
-				   (lwc_string_caseless_isequal(
-					   token->idata, c->strings[NO_OPEN_QUOTE],
-					   &match) == lwc_error_ok && match)) {
-				error = CSS_APPEND(CONTENT_NO_OPEN_QUOTE);
-			} else if (token->type == CSS_TOKEN_IDENT &&
-				   (lwc_string_caseless_isequal(
-					   token->idata, c->strings[NO_CLOSE_QUOTE],
-					   &match) == lwc_error_ok && match)) {
-				error = CSS_APPEND(CONTENT_NO_CLOSE_QUOTE);
-			} else if (token->type == CSS_TOKEN_STRING) {
-				uint32_t snumber;
-
-				error = css__stylesheet_string_add(c->sheet, lwc_string_ref(token->idata), &snumber);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = CSS_APPEND(CONTENT_STRING);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = css__stylesheet_style_append(result, snumber);
-			} else if (token->type == CSS_TOKEN_URI) {
-				lwc_string *uri;
-				uint32_t uri_snumber;
-
-				error = c->sheet->resolve(c->sheet->resolve_pw,
-							  c->sheet->url,
-							  token->idata,
-							  &uri);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = css__stylesheet_string_add(c->sheet,
-								  uri,
-								  &uri_snumber);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = CSS_APPEND(CONTENT_URI);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = css__stylesheet_style_append(result, uri_snumber);
-			} else if (token->type == CSS_TOKEN_FUNCTION &&
-				   (lwc_string_caseless_isequal(
-					   token->idata, c->strings[ATTR],
-					   &match) == lwc_error_ok && match)) {
-				uint32_t snumber;
-
-				consumeWhitespace(vector, ctx);
-
-				/* Expect IDENT */
-				token = parserutils_vector_iterate(vector, ctx);
-				if (token == NULL || token->type != CSS_TOKEN_IDENT) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-
-				error = css__stylesheet_string_add(c->sheet, lwc_string_ref(token->idata), &snumber);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = CSS_APPEND(CONTENT_ATTR);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = css__stylesheet_style_append(result, snumber);
-
-				consumeWhitespace(vector, ctx);
-
-				/* Expect ')' */
-				token = parserutils_vector_iterate(vector, ctx);
-				if (token == NULL || tokenIsChar(token, ')') == false) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-			} else if (token->type == CSS_TOKEN_FUNCTION &&
-				   (lwc_string_caseless_isequal(
-					   token->idata, c->strings[COUNTER],
-					   &match) == lwc_error_ok && match)) {
-				lwc_string *name;
-				uint32_t snumber;
-				uint32_t opv;
-
-				opv = CONTENT_COUNTER;
-
-				consumeWhitespace(vector, ctx);
-
-				/* Expect IDENT */
-				token = parserutils_vector_iterate(vector, ctx);
-				if (token == NULL || token->type != CSS_TOKEN_IDENT) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-
-				name = token->idata;
-
-				consumeWhitespace(vector, ctx);
-
-				/* Possible ',' */
-				token = parserutils_vector_peek(vector, *ctx);
-				if (token == NULL ||
-				    (tokenIsChar(token, ',') == false &&
-				     tokenIsChar(token, ')') == false)) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-
-				if (tokenIsChar(token, ',')) {
-					uint16_t v;
-
-					parserutils_vector_iterate(vector, ctx);
-
-					consumeWhitespace(vector, ctx);
-
-					/* Expect IDENT */
-					token = parserutils_vector_peek(vector, *ctx);
-					if (token == NULL || token->type !=
-					    CSS_TOKEN_IDENT) {
-						*ctx = orig_ctx;
-						return CSS_INVALID;
-					}
-
-					error = css__parse_list_style_type_value(c, token, &v);
-					if (error != CSS_OK) {
-						*ctx = orig_ctx;
-						return error;
-					}
-
-					opv |= v << CONTENT_COUNTER_STYLE_SHIFT;
-
-					parserutils_vector_iterate(vector, ctx);
-
-					consumeWhitespace(vector, ctx);
-				} else {
-					opv |= LIST_STYLE_TYPE_DECIMAL <<
-						CONTENT_COUNTER_STYLE_SHIFT;
-				}
-
-				/* Expect ')' */
-				token = parserutils_vector_iterate(vector, ctx);
-				if (token == NULL || tokenIsChar(token,	')') == false) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-
-
-				error = css__stylesheet_string_add(c->sheet, lwc_string_ref(name), &snumber);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = CSS_APPEND(opv);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = css__stylesheet_style_append(result, snumber);
-			} else if (token->type == CSS_TOKEN_FUNCTION &&
-				   (lwc_string_caseless_isequal(
-					   token->idata, c->strings[COUNTERS],
-					   &match) == lwc_error_ok && match)) {
-				lwc_string *name;
-				lwc_string *sep;
-				uint32_t name_snumber;
-				uint32_t sep_snumber;
-				uint32_t opv;
-
-				opv = CONTENT_COUNTERS;
-
-				consumeWhitespace(vector, ctx);
-
-				/* Expect IDENT */
-				token = parserutils_vector_iterate(vector, ctx);
-				if (token == NULL || token->type != CSS_TOKEN_IDENT) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-
-				name = token->idata;
-
-				consumeWhitespace(vector, ctx);
-
-				/* Expect ',' */
-				token = parserutils_vector_iterate(vector, ctx);
-				if (token == NULL || tokenIsChar(token, ',') == false) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-
-				consumeWhitespace(vector, ctx);
-
-				/* Expect STRING */
-				token = parserutils_vector_iterate(vector, ctx);
-				if (token == NULL || token->type != CSS_TOKEN_STRING) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-
-				sep = token->idata;
-
-				consumeWhitespace(vector, ctx);
-
-				/* Possible ',' */
-				token = parserutils_vector_peek(vector, *ctx);
-				if (token == NULL ||
-				    (tokenIsChar(token, ',') == false &&
-				     tokenIsChar(token, ')') == false)) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-
-				if (tokenIsChar(token, ',')) {
-					uint16_t v;
-
-					parserutils_vector_iterate(vector, ctx);
-
-					consumeWhitespace(vector, ctx);
-
-					/* Expect IDENT */
-					token = parserutils_vector_peek(vector, *ctx);
-					if (token == NULL || token->type !=
-					    CSS_TOKEN_IDENT) {
-						*ctx = orig_ctx;
-						return CSS_INVALID;
-					}
-
-					error = css__parse_list_style_type_value(c,
-									    token, &v);
-					if (error != CSS_OK) {
-						*ctx = orig_ctx;
-						return error;
-					}
-
-					opv |= v << CONTENT_COUNTERS_STYLE_SHIFT;
-
-					parserutils_vector_iterate(vector, ctx);
-
-					consumeWhitespace(vector, ctx);
-				} else {
-					opv |= LIST_STYLE_TYPE_DECIMAL <<
-						CONTENT_COUNTERS_STYLE_SHIFT;
-				}
-
-				/* Expect ')' */
-				token = parserutils_vector_iterate(vector, ctx);
-				if (token == NULL || tokenIsChar(token, ')') == false) {
-					*ctx = orig_ctx;
-					return CSS_INVALID;
-				}
-
-
-				error = css__stylesheet_string_add(c->sheet, lwc_string_ref(name), &name_snumber);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = css__stylesheet_string_add(c->sheet, lwc_string_ref(sep), &sep_snumber);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = CSS_APPEND(opv);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = css__stylesheet_style_append(result, name_snumber);
-				if (error != CSS_OK) {
-					*ctx = orig_ctx;
-					return error;
-				}
-
-				error = css__stylesheet_style_append(result, sep_snumber);
-			} else if (first) {
-				/* Invalid if this is the first iteration */
+	while (error == CSS_OK && (token = parserutils_vector_peek(vector,
+			*ctx)) != NULL && tokenIsChar(token, '!') == false) {
+		if (tokenIsChar(token, '/')) {
+			if (alt || some == false) {
 				error = CSS_INVALID;
-			} else {
-				/* Give up, ensuring current token is reprocessed */
-				*ctx = prev_ctx;
-				error = CSS_OK;
 				break;
 			}
-
-			/* if there was an error bail */
-			if (error != CSS_OK) {
-				*ctx = orig_ctx;
-				return error;
-			}
-
-			first = false;
-
-			consumeWhitespace(vector, ctx);
-
-			prev_ctx = *ctx;
-			token = parserutils_vector_iterate(vector, ctx);
-		} /* while */
-
-		/* Write list terminator */
-		css__stylesheet_style_append(result, CONTENT_NORMAL);
+			parserutils_vector_iterate(vector, ctx);
+			error = put_item(result, &first, CONTENT_ALT);
+			alt = true;
+			some = false;
+		} else {
+			error = take_item(c, vector, ctx, result, &first, alt);
+			some = true;
+		}
+		consumeWhitespace(vector, ctx);
 	}
-
+	if (error == CSS_OK && some == false)
+		error = CSS_INVALID;
+	if (error == CSS_OK)
+		error = css__stylesheet_style_append(result, CONTENT_NORMAL);
 	if (error != CSS_OK)
 		*ctx = orig_ctx;
-
 	return error;
 }
-

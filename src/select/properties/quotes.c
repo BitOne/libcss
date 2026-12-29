@@ -24,9 +24,11 @@ css_error css__cascade_quotes(uint32_t opv, css_style *style,
 	if (hasFlagValue(opv) == false) {
 		uint32_t v = getValue(opv);
 
-		value = CSS_QUOTES_STRING;
+		value = v == QUOTES_AUTO ? CSS_QUOTES_AUTO :
+				v == QUOTES_MATCH_PARENT ?
+				CSS_QUOTES_MATCH_PARENT : CSS_QUOTES_STRING;
 
-		while (v != QUOTES_NONE) {
+		while (v == QUOTES_STRING) {
 			lwc_string *open, *close;
 			lwc_string **temp;
 

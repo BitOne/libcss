@@ -18,8 +18,7 @@ css_error css__cascade_font_style(uint32_t opv, css_style *style,
 		css_select_state *state)
 {
 	uint16_t value = CSS_FONT_STYLE_INHERIT;
-
-	UNUSED(style);
+	css_fixed angle = CSS_FONT_STYLE_OBLIQUE_ANGLE;
 
 	if (hasFlagValue(opv) == false) {
 		switch (getValue(opv)) {
@@ -32,12 +31,18 @@ css_error css__cascade_font_style(uint32_t opv, css_style *style,
 		case FONT_STYLE_OBLIQUE:
 			value = CSS_FONT_STYLE_OBLIQUE;
 			break;
+		case FONT_STYLE_ANGLE:
+			angle = *((css_fixed *) style->bytecode);
+			advance_bytecode(style, sizeof(angle));
+			value = angle == 0 ? CSS_FONT_STYLE_NORMAL :
+					CSS_FONT_STYLE_OBLIQUE;
+			break;
 		}
 	}
 
 	if (css__outranks_existing(getOpcode(opv), isImportant(opv), state,
 			getFlagValue(opv))) {
-		return set_font_style(state->computed, value);
+		return set_font_style(state->computed, value, angle);
 	}
 
 	return CSS_OK;
@@ -46,30 +51,36 @@ css_error css__cascade_font_style(uint32_t opv, css_style *style,
 css_error css__set_font_style_from_hint(const css_hint *hint,
 		css_computed_style *style)
 {
-	return set_font_style(style, hint->status);
+	return set_font_style(style, hint->status,
+			CSS_FONT_STYLE_OBLIQUE_ANGLE);
 }
 
 css_error css__initial_font_style(css_select_state *state)
 {
-	return set_font_style(state->computed, CSS_FONT_STYLE_NORMAL);
+	return set_font_style(state->computed, CSS_FONT_STYLE_NORMAL, 0);
 }
 
 css_error css__copy_font_style(
 		const css_computed_style *from,
 		css_computed_style *to)
 {
+	css_fixed angle = 0;
+	uint8_t type;
+
 	if (from == to) {
 		return CSS_OK;
 	}
 
-	return set_font_style(to, get_font_style(from));
+	type = get_font_style(from, &angle);
+	return set_font_style(to, type, angle);
 }
 
 css_error css__compose_font_style(const css_computed_style *parent,
 		const css_computed_style *child,
 		css_computed_style *result)
 {
-	uint8_t type = get_font_style(child);
+	css_fixed angle;
+	uint8_t type = get_font_style(child, &angle);
 
 	return css__copy_font_style(
 			type == CSS_FONT_STYLE_INHERIT ? parent : child,

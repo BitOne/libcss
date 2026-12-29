@@ -38,6 +38,8 @@ css_error css__parse_list_style(css_language *c,
 	bool image = true;
 	bool position = true;
 	bool type = true;
+	bool match;
+	int none = 0;
 	css_style *image_style;
 	css_style *position_style;
 	css_style *type_style;
@@ -94,15 +96,18 @@ css_error css__parse_list_style(css_language *c,
 
 		/* Ensure that we're not about to parse another inherit */
 		token = parserutils_vector_peek(vector, *ctx);
-		if (token != NULL && is_css_inherit(c, token)) {
+		if (token != NULL && get_css_flag_value(c, token) !=
+				FLAG_VALUE__NONE) {
 			error = CSS_INVALID;
 			goto css__parse_list_style_cleanup;
 		}
 
-		if ((type) &&
-		    (error = css__parse_list_style_type(c, vector,
-				ctx, type_style)) == CSS_OK) {
-			type = false;
+		if (token->type == CSS_TOKEN_IDENT &&
+				lwc_string_caseless_isequal(token->idata,
+				c->strings[NONE], &match) == lwc_error_ok &&
+				match) {
+			parserutils_vector_iterate(vector, ctx);
+			none++;
 		} else if ((position) &&
 			   (error = css__parse_list_style_position(c, vector,
 				ctx, position_style)) == CSS_OK) {
@@ -111,6 +116,10 @@ css_error css__parse_list_style(css_language *c,
 			   (error = css__parse_list_style_image(c, vector, ctx,
 				image_style)) == CSS_OK) {
 			image = false;
+		} else if ((type) &&
+			   (error = css__parse_list_style_type(c, vector,
+				ctx, type_style)) == CSS_OK) {
+			type = false;
 		}
 
 		if (error == CSS_OK) {
@@ -123,6 +132,10 @@ css_error css__parse_list_style(css_language *c,
 		}
 	} while (*ctx != prev_ctx && token != NULL);
 
+	if (none > (int) image + (int) type) {
+		error = CSS_INVALID;
+		goto css__parse_list_style_cleanup;
+	}
 
 	/* defaults */
 	if (image) {
@@ -146,7 +159,8 @@ css_error css__parse_list_style(css_language *c,
 	if (type) {
 		error = css__stylesheet_style_appendOPV(type_style,
 				CSS_PROP_LIST_STYLE_TYPE,
-				0, LIST_STYLE_TYPE_DISC);
+				0, none > 0 ? LIST_STYLE_TYPE_NONE :
+				LIST_STYLE_TYPE_DISC);
 		if (error != CSS_OK) {
 			goto css__parse_list_style_cleanup;
 		}

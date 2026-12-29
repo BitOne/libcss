@@ -60,11 +60,12 @@ css_error css__parse_important(css_language *c,
 }
 
 /**
- * Make a style important
+ * Set a flag on all declarations of a style
  *
  * \param style  The style to modify
+ * \param flag   The flag
  */
-void css__make_style_important(css_style *style)
+void css__add_style_flag(css_style *style, uint8_t flag)
 {
 	css_code_t *bytecode = style->bytecode;
 	uint32_t length = style->used;
@@ -76,9 +77,9 @@ void css__make_style_important(css_style *style)
 		uint32_t value;
 		css_code_t opv = bytecode[offset];
 
-		/* Extract opv components, setting important flag */
+		/* Extract opv components, setting the flag */
 		op = getOpcode(opv);
-		flags = getFlags(opv) | FLAG_IMPORTANT;
+		flags = getFlags(opv) | flag;
 		value = getValue(opv);
 
 		/* Write OPV back to bytecode */
@@ -87,7 +88,11 @@ void css__make_style_important(css_style *style)
 		offset++;
 
 		/* Advance past any property-specific data */
-		if (hasFlagValue(opv) == false && value == VALUE_IS_CALC) {
+		if (op == OP_CUSTOM) {
+			offset += 2; /* name + value */
+		} else if (op == OP_REFERENCE) {
+			offset += 3; /* name + value + count */
+		} else if (hasFlagValue(opv) == false && value == VALUE_IS_CALC) {
 			/* All VALUE_IS_CALC have the form OPV UNIT STRIDX */
 			offset += 2;
 		} else if (hasFlagValue(opv) == false) {
@@ -124,6 +129,12 @@ void css__make_style_important(css_style *style)
 				       (enum op_background_image)LIST_STYLE_IMAGE_URI);
 
 				if (value == BACKGROUND_IMAGE_URI)
+					offset++; /* string table entry */
+				break;
+
+			case CSS_PROP_LIST_STYLE_TYPE:
+				if (value == LIST_STYLE_TYPE_STRING ||
+						value == LIST_STYLE_TYPE_NAMED)
 					offset++; /* string table entry */
 				break;
 
@@ -214,6 +225,10 @@ void css__make_style_important(css_style *style)
 						value != CONTENT_NONE) {
 					switch (value & 0xff) {
 					case CONTENT_COUNTER:
+						if (value >> CONTENT_COUNTER_STYLE_SHIFT ==
+								LIST_STYLE_TYPE_NAMED)
+							offset++;
+						/* Fall through */
 					case CONTENT_URI:
 					case CONTENT_ATTR:
 					case CONTENT_STRING:
@@ -221,6 +236,9 @@ void css__make_style_important(css_style *style)
 						break;
 
 					case CONTENT_COUNTERS:
+						if (value >> CONTENT_COUNTERS_STYLE_SHIFT ==
+								LIST_STYLE_TYPE_NAMED)
+							offset++;
 						offset+=2; /* two string entries */
 						break;
 
@@ -228,6 +246,7 @@ void css__make_style_important(css_style *style)
 					case CONTENT_CLOSE_QUOTE:
 					case CONTENT_NO_OPEN_QUOTE:
 					case CONTENT_NO_CLOSE_QUOTE:
+					case CONTENT_ALT:
 						break;
 					}
 
@@ -238,6 +257,7 @@ void css__make_style_important(css_style *style)
 
 			case CSS_PROP_COUNTER_INCREMENT:
 			case CSS_PROP_COUNTER_RESET:
+			case CSS_PROP_COUNTER_SET:
 				assert(COUNTER_INCREMENT_NONE ==
 				       (enum op_counter_increment)COUNTER_RESET_NONE);
 
@@ -290,6 +310,16 @@ void css__make_style_important(css_style *style)
 					value = bytecode[offset];
 				        offset++;
 				}
+				break;
+
+			case CSS_PROP_FONT_STYLE:
+				if (value == FONT_STYLE_ANGLE)
+					offset++; /* angle */
+				break;
+
+			case CSS_PROP_FONT_WEIGHT:
+				if (value == FONT_WEIGHT_SET)
+					offset++; /* value */
 				break;
 
 			case CSS_PROP_FONT_SIZE:
@@ -356,6 +386,135 @@ void css__make_style_important(css_style *style)
 					offset++; /* value */
 				break;
 
+			case CSS_PROP_BACKGROUND_SIZE:
+			case CSS_PROP_BACKGROUND_ORIGIN:
+			case CSS_PROP_BACKGROUND_ATTACHMENT:
+			case CSS_PROP_BACKGROUND_CLIP:
+			case CSS_PROP_BORDER_TOP_LEFT_RADIUS:
+			case CSS_PROP_BORDER_TOP_RIGHT_RADIUS:
+			case CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS:
+			case CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS:
+			case CSS_PROP_BOX_SHADOW:
+			case CSS_PROP_BACKGROUND_IMAGES:
+			case CSS_PROP_BACKGROUND_POSITIONS:
+			case CSS_PROP_BACKGROUND_REPEATS:
+				if (value == BACKGROUND_IMAGE_URI)
+					offset++; /* string table entry */
+				break;
+
+			case CSS_PROP_GRID_TEMPLATE_COLUMNS:
+			case CSS_PROP_GRID_TEMPLATE_ROWS:
+			case CSS_PROP_GRID_TEMPLATE_AREAS:
+			case CSS_PROP_GRID_AUTO_COLUMNS:
+			case CSS_PROP_GRID_AUTO_ROWS:
+			case CSS_PROP_GRID_AUTO_FLOW:
+			case CSS_PROP_GRID_COLUMN_START:
+			case CSS_PROP_GRID_COLUMN_END:
+			case CSS_PROP_GRID_ROW_START:
+			case CSS_PROP_GRID_ROW_END:
+			case CSS_PROP_TRANSFORM:
+			case CSS_PROP_TRANSFORM_ORIGIN:
+			case CSS_PROP_TRANSLATE:
+			case CSS_PROP_ROTATE:
+			case CSS_PROP_SCALE:
+			case CSS_PROP_ASPECT_RATIO:
+			case CSS_PROP_OBJECT_FIT:
+			case CSS_PROP_OBJECT_POSITION:
+			case CSS_PROP_TEXT_OVERFLOW:
+			case CSS_PROP_OVERFLOW_WRAP:
+			case CSS_PROP_WORD_BREAK:
+			case CSS_PROP_POINTER_EVENTS:
+			case CSS_PROP_MIX_BLEND_MODE:
+			case CSS_PROP_ISOLATION:
+			case CSS_PROP_APPEARANCE:
+			case CSS_PROP_LINE_CLAMP:
+			case CSS_PROP_TEXT_ORIENTATION:
+			case CSS_PROP_SCROLLBAR_WIDTH:
+			case CSS_PROP_CLIP_PATH:
+			case CSS_PROP_FILTER:
+			case CSS_PROP_BACKDROP_FILTER:
+			case CSS_PROP_MASK_ORIGIN:
+			case CSS_PROP_MASK_CLIP:
+			case CSS_PROP_MASK_MODE:
+			case CSS_PROP_WILL_CHANGE:
+			case CSS_PROP_MASK_COMPOSITE:
+			case CSS_PROP_BACKGROUND_BLEND_MODE:
+			case CSS_PROP_TEXT_FILL_COLOR:
+			case CSS_PROP_MASK_IMAGE:
+			case CSS_PROP_MASK_POSITION:
+			case CSS_PROP_MASK_SIZE:
+			case CSS_PROP_MASK_REPEAT:
+			case CSS_PROP_CONTAINER_NAME:
+			case CSS_PROP_CONTAINER_TYPE:
+			case CSS_PROP_TEXT_ALIGN_LAST:
+			case CSS_PROP_TEXT_JUSTIFY:
+			case CSS_PROP_TAB_SIZE:
+			case CSS_PROP_LINE_BREAK:
+			case CSS_PROP_HYPHENS:
+			case CSS_PROP_HYPHENATE_CHARACTER:
+			case CSS_PROP_TEXT_WRAP_STYLE:
+			case CSS_PROP_TEXT_INDENT_LINES:
+			case CSS_PROP_TEXT_DECORATION_STYLE:
+			case CSS_PROP_TEXT_DECORATION_COLOR:
+			case CSS_PROP_TEXT_DECORATION_THICKNESS:
+			case CSS_PROP_TEXT_DECORATION_SKIP_INK:
+			case CSS_PROP_TEXT_UNDERLINE_OFFSET:
+			case CSS_PROP_TEXT_DECORATION_INSET:
+			case CSS_PROP_TEXT_SHADOW:
+			case CSS_PROP_TEXT_UNDERLINE_POSITION:
+			case CSS_PROP_TEXT_EMPHASIS_STYLE:
+			case CSS_PROP_TEXT_EMPHASIS_COLOR:
+			case CSS_PROP_TEXT_EMPHASIS_POSITION:
+			case CSS_PROP_CONTAIN:
+			case CSS_PROP_CONTAIN_INTRINSIC_WIDTH:
+			case CSS_PROP_CONTAIN_INTRINSIC_HEIGHT:
+			case CSS_PROP_SCROLL_BEHAVIOR:
+			case CSS_PROP_SCROLL_MARGIN_TOP:
+			case CSS_PROP_SCROLL_MARGIN_RIGHT:
+			case CSS_PROP_SCROLL_MARGIN_BOTTOM:
+			case CSS_PROP_SCROLL_MARGIN_LEFT:
+			case CSS_PROP_SCROLL_PADDING_TOP:
+			case CSS_PROP_SCROLL_PADDING_RIGHT:
+			case CSS_PROP_SCROLL_PADDING_BOTTOM:
+			case CSS_PROP_SCROLL_PADDING_LEFT:
+			case CSS_PROP_PERSPECTIVE:
+			case CSS_PROP_PERSPECTIVE_ORIGIN:
+			case CSS_PROP_BACKFACE_VISIBILITY:
+			case CSS_PROP_TRANSFORM_STYLE:
+			case CSS_PROP_TRANSFORM_BOX:
+			case CSS_PROP_SCROLLBAR_GUTTER:
+			case CSS_PROP_OVERFLOW_CLIP_MARGIN:
+			case CSS_PROP_CARET_COLOR:
+			case CSS_PROP_IMAGE_ORIENTATION:
+			case CSS_PROP_USER_SELECT:
+			case CSS_PROP_RESIZE:
+			case CSS_PROP_CONTENT_VISIBILITY:
+			case CSS_PROP_TEXT_BOX_TRIM:
+			case CSS_PROP_TEXT_BOX_EDGE:
+			case CSS_PROP_FONT_KERNING:
+			case CSS_PROP_FONT_FEATURE_SETTINGS:
+			case CSS_PROP_FONT_VARIATION_SETTINGS:
+			case CSS_PROP_FONT_OPTICAL_SIZING:
+			case CSS_PROP_FONT_VARIANT_LIGATURES:
+			case CSS_PROP_FONT_VARIANT_CAPS:
+			case CSS_PROP_FONT_VARIANT_ALTERNATES:
+			case CSS_PROP_FONT_VARIANT_NUMERIC:
+			case CSS_PROP_FONT_VARIANT_EAST_ASIAN:
+			case CSS_PROP_FONT_VARIANT_POSITION:
+			case CSS_PROP_FONT_VARIANT_EMOJI:
+			case CSS_PROP_FONT_STRETCH:
+			case CSS_PROP_FONT_SIZE_ADJUST:
+			case CSS_PROP_FONT_LANGUAGE_OVERRIDE:
+			case CSS_PROP_FONT_PALETTE:
+			case CSS_PROP_FONT_SYNTHESIS_WEIGHT:
+			case CSS_PROP_FONT_SYNTHESIS_STYLE:
+			case CSS_PROP_FONT_SYNTHESIS_SMALL_CAPS:
+			case CSS_PROP_FONT_SYNTHESIS_POSITION:
+			case CSS_PROP_CONTENT_LANGUAGE:
+				if (value == VALUE_TEXT_SET)
+					offset++; /* string */
+				break;
+
 			case CSS_PROP_STROKE_OPACITY:
 				if (value == STROKE_OPACITY_SET)
 					offset++; /* value */
@@ -396,7 +555,7 @@ void css__make_style_important(css_style *style)
 				break;
 
 			case CSS_PROP_QUOTES:
-				while (value != QUOTES_NONE) {
+				while (value == QUOTES_STRING) {
 					offset += 2; /* two string table entries */
 
 					value = bytecode[offset];

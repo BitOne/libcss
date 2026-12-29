@@ -13,6 +13,8 @@ extern "C"
 {
 #endif
 
+#include <stdbool.h>
+
 #include <libwapcaplet/libwapcaplet.h>
 
 #include <libcss/computed.h>
@@ -47,11 +49,31 @@ typedef struct css_hint {
 		} position;
 		lwc_string *string;
 		lwc_string **strings;
+		struct {
+			lwc_string *name;
+			lwc_string *value;
+		} text;
 	} data;
 
 	uint32_t prop;		/**< Property index */
 	uint8_t status;		/**< Property value */
 } css_hint;
+
+/** Value of prop for a hint about a property of SVG, which is kept as text */
+#define CSS_HINT_TEXT 0xffff
+
+/**
+ * Make a hint for a property of SVG.
+ *
+ * \param hint      Hint to set
+ * \param name      Name of the property
+ * \param name_len  Length of the name
+ * \param value     Value of the property
+ * \param len       Length of the value
+ * \return false if there is no such property or if the value is wrong
+ */
+bool css_hint_set_svg(css_hint *hint, const char *name, size_t name_len,
+		const char *value, size_t len);
 
 #ifdef __cplusplus
 }
