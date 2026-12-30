@@ -20,6 +20,7 @@ struct css_computed_style_i {
 /*
  * Property                       Size (bits)     Size (bytes)
  * ---                            ---             ---
+ * accent_color                     1             sizeof(ptr)
  * align_content                    6             
  * align_items                      6             
  * align_self                       6             
@@ -39,12 +40,18 @@ struct css_computed_style_i {
  * background_repeat                3             
  * background_repeats               1             sizeof(ptr)
  * background_size                  1             sizeof(ptr)
+ * baseline_source                  1             sizeof(ptr)
  * border_bottom_color              2               4
  * border_bottom_left_radius        1             sizeof(ptr)
  * border_bottom_right_radius       1             sizeof(ptr)
  * border_bottom_style              4             
  * border_bottom_width              3 + 5           4
  * border_collapse                  2             
+ * border_image_outset              1             sizeof(ptr)
+ * border_image_repeat              1             sizeof(ptr)
+ * border_image_slice               1             sizeof(ptr)
+ * border_image_source              1             sizeof(ptr)
+ * border_image_width               1             sizeof(ptr)
  * border_left_color                2               4
  * border_left_style                4             
  * border_left_width                3 + 5           4
@@ -87,6 +94,7 @@ struct css_computed_style_i {
  * direction                        2             
  * display                          5             
  * empty_cells                      2             
+ * field_sizing                     1             sizeof(ptr)
  * fill_opacity                     1               4
  * filter                           1             sizeof(ptr)
  * flex_basis                       3 + 5           4
@@ -167,6 +175,7 @@ struct css_computed_style_i {
  * order                            1               4
  * orphans                          1               4
  * outline_color                    2               4
+ * outline_offset                   1             sizeof(ptr)
  * outline_style                    4             
  * outline_width                    3 + 5           4
  * overflow_clip_margin             1             sizeof(ptr)
@@ -281,9 +290,9 @@ struct css_computed_style_i {
  * quotes                           2             sizeof(ptr)
  * 
  * ---                            ---             ---
- *                                630 bits        248 + 131sizeof(ptr) bytes
+ *                                639 bits        248 + 140sizeof(ptr) bytes
  *                                ===================
- *                                327 + 131sizeof(ptr) bytes
+ *                                328 + 140sizeof(ptr) bytes
  * 
  * Bit allocations:
  * 
@@ -359,37 +368,40 @@ struct css_computed_style_i {
  * scroll_behavior; scale; rotate; resize; pointer_events; perspective_origin;
  * perspective; overflow_wrap
  * 
- * 17 ordpbjmaskiegcltnLIMhywuGRDCOAfU
- * overflow_clip_margin; orphans; order; opacity; object_position; object_fit;
- * mix_blend_mode; mask_size; mask_repeat; mask_position; mask_origin;
- * mask_mode; mask_image; mask_composite; mask_clip; list_style_image;
- * line_clamp; line_break; isolation; image_orientation; hyphens;
- * hyphenate_character; grid_template_rows; grid_template_columns;
- * grid_template_areas; grid_row_start; grid_row_end; grid_column_start;
- * grid_column_end; grid_auto_rows; grid_auto_flow; grid_auto_columns
+ * 17 ourdpbjmaskiegcltnLIMhywGRDOCUAf
+ * overflow_clip_margin; outline_offset; orphans; order; opacity;
+ * object_position; object_fit; mix_blend_mode; mask_size; mask_repeat;
+ * mask_position; mask_origin; mask_mode; mask_image; mask_composite;
+ * mask_clip; list_style_image; line_clamp; line_break; isolation;
+ * image_orientation; hyphens; hyphenate_character; grid_template_rows;
+ * grid_template_columns; grid_template_areas; grid_row_start; grid_row_end;
+ * grid_column_start; grid_column_end; grid_auto_rows; grid_auto_flow
  * 
- * 18 fontvarisyheczplgkuxwFICOmbNTAdR
- * font_variation_settings; font_variant_position; font_variant_numeric;
- * font_variant_ligatures; font_variant_emoji; font_variant_east_asian;
- * font_variant_caps; font_variant_alternates; font_synthesis_weight;
- * font_synthesis_style; font_synthesis_small_caps; font_synthesis_position;
- * font_stretch; font_size_adjust; font_palette; font_optical_sizing;
- * font_language_override; font_kerning; font_feature_settings; flex_shrink;
- * flex_grow; filter; fill_opacity; counter_set; counter_reset;
- * counter_increment; content_visibility; content_language; container_type;
- * container_name; contain_intrinsic_width; contain_intrinsic_height
+ * 18 gfontvarisyheczplukFxwILdCOmbNTA
+ * grid_auto_columns; font_variation_settings; font_variant_position;
+ * font_variant_numeric; font_variant_ligatures; font_variant_emoji;
+ * font_variant_east_asian; font_variant_caps; font_variant_alternates;
+ * font_synthesis_weight; font_synthesis_style; font_synthesis_small_caps;
+ * font_synthesis_position; font_stretch; font_size_adjust; font_palette;
+ * font_optical_sizing; font_language_override; font_kerning;
+ * font_feature_settings; flex_shrink; flex_grow; filter; fill_opacity;
+ * field_sizing; counter_set; counter_reset; counter_increment;
+ * content_visibility; content_language; container_type; container_name
  * 
- * 19 colabrdetkgunimpBhfAsP..........
- * contain; color; clip_path; caret_color; box_shadow; border_top_right_radius;
- * border_top_left_radius; border_bottom_right_radius;
- * border_bottom_left_radius; background_size; background_repeats;
- * background_positions; background_origin; background_images;
- * background_image; background_clip; background_blend_mode;
- * background_attachment; backface_visibility; backdrop_filter; aspect_ratio;
- * appearance
+ * 19 conliabrdemgputfskBACKGROhvDSPE.
+ * contain_intrinsic_width; contain_intrinsic_height; contain; color;
+ * clip_path; caret_color; box_shadow; border_top_right_radius;
+ * border_top_left_radius; border_image_width; border_image_source;
+ * border_image_slice; border_image_repeat; border_image_outset;
+ * border_bottom_right_radius; border_bottom_left_radius; baseline_source;
+ * background_size; background_repeats; background_positions;
+ * background_origin; background_images; background_image; background_clip;
+ * background_blend_mode; background_attachment; backface_visibility;
+ * backdrop_filter; aspect_ratio; appearance; accent_color
  */
 	uint32_t bits[20];
 
+	lwc_string *accent_color;
 	lwc_string *appearance;
 	lwc_string *aspect_ratio;
 	lwc_string *backdrop_filter;
@@ -406,10 +418,16 @@ struct css_computed_style_i {
 	lwc_string *background_positions;
 	lwc_string *background_repeats;
 	lwc_string *background_size;
+	lwc_string *baseline_source;
 	css_color border_bottom_color;
 	lwc_string *border_bottom_left_radius;
 	lwc_string *border_bottom_right_radius;
 	css_fixed border_bottom_width;
+	lwc_string *border_image_outset;
+	lwc_string *border_image_repeat;
+	lwc_string *border_image_slice;
+	lwc_string *border_image_source;
+	lwc_string *border_image_width;
 	css_color border_left_color;
 	css_fixed border_left_width;
 	css_color border_right_color;
@@ -441,6 +459,7 @@ struct css_computed_style_i {
 	lwc_string *container_type;
 	lwc_string *content_language;
 	lwc_string *content_visibility;
+	lwc_string *field_sizing;
 	css_fixed fill_opacity;
 	lwc_string *filter;
 	css_fixed flex_basis;
@@ -513,6 +532,7 @@ struct css_computed_style_i {
 	int32_t order;
 	int32_t orphans;
 	css_color outline_color;
+	lwc_string *outline_offset;
 	css_fixed outline_width;
 	lwc_string *overflow_clip_margin;
 	lwc_string *overflow_wrap;

@@ -128,6 +128,9 @@ css_error css__cascade_border_style(uint32_t opv, css_style *style,
 		case BORDER_STYLE_OUTSET:
 			value = CSS_BORDER_STYLE_OUTSET;
 			break;
+		case BORDER_STYLE_AUTO:
+			value = CSS_BORDER_STYLE_AUTO;
+			break;
 		}
 	}
 

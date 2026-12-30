@@ -363,6 +363,18 @@ css_error css_select_ctx_insert_sheet(css_select_ctx *ctx,
 css_error css_select_ctx_remove_sheet(css_select_ctx *ctx,
 		const css_stylesheet *sheet);
 
+/**
+ * Get a custom property that has a type.
+ *
+ * \param ctx     Selection context
+ * \param index   Number of the property, from 0
+ * \param name    Updated to its name. The caller gets no reference.
+ * \param syntax  Updated to its types, or NULL if it takes all values
+ * \return false if there is none with this number
+ */
+bool css_select_ctx_typed_property(const css_select_ctx *ctx, uint32_t index,
+		lwc_string **name, lwc_string **syntax);
+
 css_error css_select_ctx_count_sheets(css_select_ctx *ctx, uint32_t *count);
 css_error css_select_ctx_get_sheet(css_select_ctx *ctx, uint32_t index,
 		const css_stylesheet **sheet);

@@ -26,6 +26,9 @@ typedef struct {
 		} dim;
 		lwc_string *ident;
 	} data;
+	char container;	/**< For a size of a container the axis: w, h, i or b,
+			 * s for the smaller one and l for the larger one.
+			 * The unit is then the one of the window. */
 } css_mq_value;
 
 /*

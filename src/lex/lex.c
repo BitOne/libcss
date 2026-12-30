@@ -1049,6 +1049,53 @@ css_error Match(css_lexer *lexer, css_token **token)
 	return emitToken(lexer, type, token);
 }
 
+/** Tell if the number that is read already has its exponent. */
+static bool hasExponent(css_lexer *lexer)
+{
+	const uint8_t *cptr;
+	size_t clen, i;
+
+	if (parserutils_inputstream_peek(lexer->input, 0, &cptr, &clen) !=
+			PARSERUTILS_OK)
+		return true;
+	for (i = 0; i < lexer->bytesReadForToken; i++)
+		if ((cptr[i] | 0x20) == 'e')
+			return true;
+	return false;
+}
+
+/**
+ * Look for an exponent at the place that is read.
+ *
+ * \param lexer   The lexer
+ * \param length  Updated to the bytes up to its first digit, or 0 if there is
+ *                none
+ * \return CSS_OK, or CSS_NEEDDATA if the text is not there yet
+ */
+static css_error peekExponent(css_lexer *lexer, size_t *length)
+{
+	parserutils_error perror;
+	const uint8_t *cptr;
+	size_t clen, i;
+
+	*length = 0;
+	for (i = 1; i < 3; i++) {
+		perror = parserutils_inputstream_peek(lexer->input,
+				lexer->bytesReadForToken + i, &cptr, &clen);
+		if (perror == PARSERUTILS_EOF)
+			return CSS_OK;
+		if (perror != PARSERUTILS_OK)
+			return css_error_from_parserutils_error(perror);
+		if (isDigit(*cptr)) {
+			*length = i;
+			return CSS_OK;
+		}
+		if (i > 1 || (*cptr != '+' && *cptr != '-'))
+			return CSS_OK;
+	}
+	return CSS_OK;
+}
+
 css_error NumberOrPercentageOrDimension(css_lexer *lexer, css_token **token)
 {
 	css_token *t = &lexer->token;
@@ -1058,9 +1105,10 @@ css_error NumberOrPercentageOrDimension(css_lexer *lexer, css_token **token)
 	css_error error;
 	parserutils_error perror;
 	enum { Initial = 0, Dot = 1, MoreDigits = 2,
-		Suffix = 3, NMChars = 4, Escape = 5 };
+		Suffix = 3, NMChars = 4, Escape = 5, Exponent = 6 };
 
-	/* NUMBER = num = [-+]? ([0-9]+ | [0-9]* '.' [0-9]+)
+	/* NUMBER = num = [-+]? ([0-9]+ | [0-9]* '.' [0-9]+) exponent?
+	 * exponent = [eE] [-+]? [0-9]+
 	 * PERCENTAGE = num '%'
 	 * DIMENSION = num ident
 	 *
@@ -1144,6 +1192,25 @@ css_error NumberOrPercentageOrDimension(css_lexer *lexer, css_token **token)
 				lexer->context.first == '+'))
 			return emitToken(lexer, CSS_TOKEN_CHAR, token);
 
+		if ((c | 0x20) == 'e' && hasExponent(lexer) == false) {
+			size_t length;
+
+			error = peekExponent(lexer, &length);
+			if (error != CSS_OK)
+				return error;
+			if (length > 0) {
+				perror = parserutils_inputstream_peek(
+						lexer->input,
+						lexer->bytesReadForToken,
+						&cptr, &clen);
+				if (perror != PARSERUTILS_OK)
+					return css_error_from_parserutils_error(
+							perror);
+				APPEND(lexer, cptr, length);
+				goto exponent;
+			}
+		}
+
 		if (c == '%') {
 			APPEND(lexer, cptr, clen);
 
@@ -1159,7 +1226,16 @@ css_error NumberOrPercentageOrDimension(css_lexer *lexer, css_token **token)
 			goto escape;
 		}
 
-		/* Fall through */
+		goto nmchars;
+	case Exponent:
+	exponent:
+		lexer->substate = Exponent;
+
+		error = consumeDigits(lexer);
+		if (error != CSS_OK)
+			return error;
+
+		goto suffix;
 	case NMChars:
 	nmchars:
 		lexer->substate = NMChars;

@@ -603,6 +603,17 @@ bool css_select_targets_add_siblings(css_select_targets *targets,
 			targets);
 }
 
+/* Exported function documented in libcss/select.h */
+bool css_select_ctx_typed_property(const css_select_ctx *ctx, uint32_t index,
+		lwc_string **name, lwc_string **syntax)
+{
+	if (ctx == NULL || index >= ctx->registry.count)
+		return false;
+	*name = ctx->registry.item[index].name;
+	*syntax = ctx->registry.item[index].syntax;
+	return true;
+}
+
 /**
  * Count the number of top-level sheets in a selection context
  *
@@ -1632,7 +1643,12 @@ static void use_plain_look(css_select_state *state)
 			CSS_PROP_BORDER_LEFT_STYLE, CSS_PROP_BORDER_TOP_WIDTH,
 			CSS_PROP_BORDER_RIGHT_WIDTH,
 			CSS_PROP_BORDER_BOTTOM_WIDTH,
-			CSS_PROP_BORDER_LEFT_WIDTH };
+			CSS_PROP_BORDER_LEFT_WIDTH,
+			CSS_PROP_BORDER_IMAGE_SOURCE,
+			CSS_PROP_BORDER_IMAGE_SLICE,
+			CSS_PROP_BORDER_IMAGE_WIDTH,
+			CSS_PROP_BORDER_IMAGE_OUTSET,
+			CSS_PROP_BORDER_IMAGE_REPEAT };
 	static const char *const names[] = { "progress", "meter", "input",
 			"button", "select", "textarea" };
 	const char *name = lwc_string_data(state->element.name);
@@ -2503,7 +2519,16 @@ static const char *const property_names[CSS_N_PROPERTIES] = {
 	"backdrop-filter",
 	"will-change",
 	"overflow-clip-margin",
-	"text-orientation"
+	"text-orientation",
+	"border-image-repeat",
+	"border-image-outset",
+	"border-image-width",
+	"border-image-slice",
+	"border-image-source",
+	"baseline-source",
+	"field-sizing",
+	"accent-color",
+	"outline-offset"
 };
 
 /* exported function documented in libcss/select.h */

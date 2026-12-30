@@ -879,6 +879,33 @@ css_error css__parse_user_select(css_language *c,
 css_error css__parse_resize(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
+css_error css__parse_outline_offset(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_accent_color(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_field_sizing(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_baseline_source(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_image_source(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_image_slice(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_image_width(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_image_outset(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_image_repeat(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
 css_error css__parse_content_visibility(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
@@ -892,6 +919,9 @@ css_error css__parse_contain_intrinsic_size(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
 css_error css__parse_scroll_margin(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_image(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
 css_error css__parse_text_box(css_language *c,
@@ -1199,6 +1229,15 @@ extern const uint32_t property_unit_mask[CSS_N_PROPERTIES];
 #define UNIT_MASK_IMAGE_ORIENTATION (0)
 #define UNIT_MASK_USER_SELECT (0)
 #define UNIT_MASK_RESIZE (0)
+#define UNIT_MASK_OUTLINE_OFFSET (0)
+#define UNIT_MASK_ACCENT_COLOR (0)
+#define UNIT_MASK_FIELD_SIZING (0)
+#define UNIT_MASK_BASELINE_SOURCE (0)
+#define UNIT_MASK_BORDER_IMAGE_SOURCE (0)
+#define UNIT_MASK_BORDER_IMAGE_SLICE (0)
+#define UNIT_MASK_BORDER_IMAGE_WIDTH (0)
+#define UNIT_MASK_BORDER_IMAGE_OUTSET (0)
+#define UNIT_MASK_BORDER_IMAGE_REPEAT (0)
 #define UNIT_MASK_CONTENT_VISIBILITY (0)
 #define UNIT_MASK_TEXT_BOX_TRIM (0)
 #define UNIT_MASK_TEXT_BOX_EDGE (0)

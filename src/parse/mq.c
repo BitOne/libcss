@@ -126,6 +126,32 @@ static void mq_value_clear(css_mq_value *value)
 	memset(value, 0, sizeof(*value));
 }
 
+/** Read a unit of a container. Returns false if it is another one. */
+static bool mq_container_unit(const char *s, size_t len, uint32_t *unit,
+		char *axis)
+{
+	static const struct {
+		const char *name;
+		uint32_t unit;
+		char axis;
+	} units[] = {
+		{ "cqw", UNIT_VW, 'w' }, { "cqh", UNIT_VH, 'h' },
+		{ "cqi", UNIT_VI, 'i' }, { "cqb", UNIT_VB, 'b' },
+		{ "cqmin", UNIT_VMIN, 's' }, { "cqmax", UNIT_VMAX, 'l' }
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(units) / sizeof(units[0]); i++) {
+		if (strlen(units[i].name) == len &&
+				strncasecmp(units[i].name, s, len) == 0) {
+			*unit = units[i].unit;
+			*axis = units[i].axis;
+			return true;
+		}
+	}
+	return false;
+}
+
 /** Parse a number or a size, which may be the result of a function. */
 static css_error mq_parse_amount(lwc_string **strings,
 		const parserutils_vector *vector, int32_t *ctx,
@@ -138,6 +164,7 @@ static css_error mq_parse_amount(lwc_string **strings,
 	size_t consumed;
 	css_error error;
 
+	value->container = 0;
 	if (token == NULL)
 		return CSS_INVALID;
 	memset(&language, 0, sizeof(language));
@@ -164,7 +191,10 @@ static css_error mq_parse_amount(lwc_string **strings,
 		error = css__parse_unit_keyword(lwc_string_data(token->idata) +
 				consumed, lwc_string_length(token->idata) -
 				consumed, &unit);
-		if (error != CSS_OK)
+		if (error != CSS_OK && mq_container_unit(lwc_string_data(
+				token->idata) + consumed, lwc_string_length(
+				token->idata) - consumed, &unit,
+				&value->container) == false)
 			return error;
 		parserutils_vector_iterate(vector, ctx);
 	} else {
@@ -461,6 +491,13 @@ static css_error mq_parse_consume_any_value(lwc_string **strings,
 		case CSS_TOKEN_INVALID_STRING:
 			return CSS_INVALID;
 
+		case CSS_TOKEN_FUNCTION:
+			error = mq_parse_consume_any_value(strings, vector,
+					ctx, true, ')');
+			if (error != CSS_OK)
+				return error;
+			break;
+
 		case CSS_TOKEN_CHAR:
 			if (until && tokenIsChar(token, until_char)) {
 				/* Found matching close bracket */
@@ -523,6 +560,9 @@ static css_error mq_parse_general_enclosed(lwc_string **strings,
 	case CSS_TOKEN_FUNCTION:
 		error = mq_parse_consume_any_value(strings, vector, ctx,
 				true, ')');
+		if (error == CSS_OK)
+			error = mq_parse_consume_any_value(strings, vector,
+					ctx, true, ')');
 		if (error != CSS_OK) {
 			return error;
 		}
@@ -724,7 +764,8 @@ static css_error mq_parse_media_in_parens(lwc_string **strings,
 
 	old_ctx = *ctx;
 
-	if (tokenIsChar(token, '(') || (token->type == CSS_TOKEN_IDENT &&
+	if (tokenIsChar(token, '(') || mq_is_token(token, CSS_TOKEN_FUNCTION,
+			"style") || (token->type == CSS_TOKEN_IDENT &&
 			lwc_string_caseless_isequal(token->idata,
 				strings[NOT], &match) == lwc_error_ok &&
 			match)) {

@@ -1363,6 +1363,10 @@ static const struct {
 		"from-image none" },
 	{ CSS_PROP_USER_SELECT,
 		"auto text none contain all" },
+	{ CSS_PROP_FIELD_SIZING,
+		"fixed content" },
+	{ CSS_PROP_BASELINE_SOURCE,
+		"auto first last" },
 	{ CSS_PROP_RESIZE,
 		"none both horizontal vertical block inline" },
 	{ CSS_PROP_FONT_KERNING,
@@ -2529,6 +2533,87 @@ static bool caret_colour(const char **from, const char *end, css_language *c,
 	return colour_text(from, end, c, out);
 }
 
+/** Read accent-color: auto or a colour. */
+static bool accent_colour(const char **from, const char *end, css_language *c,
+		struct text *out)
+{
+	if (take_word(from, end, "auto")) {
+		put(out, "auto");
+		return true;
+	}
+	return colour_text(from, end, c, out);
+}
+
+/**
+ * Read one to four values of a border image, for the sides of a box.
+ *
+ * \param from   Updated to the end of the values
+ * \param end    End of the text
+ * \param kinds  What a number may stand for
+ * \param word   Word that can stand for a side, or NULL
+ * \param once   Word that can stand once before or after the sides, or NULL
+ * \param out    Text to write to
+ * \return whether the values are right
+ */
+static bool image_sides(const char **from, const char *end, int kinds,
+		const char *word, const char *once, struct text *out)
+{
+	struct text side[4] = { { 0 } };
+	const char *p;
+	int count = 0, i;
+	bool ok = true, found = once != NULL && take_word(from, end, once);
+
+	while (ok && count < 4 && css__text_end(from, end) == false) {
+		p = *from;
+		if (word != NULL && take_word(from, end, word))
+			put(&side[count++], word);
+		else if (amount(from, end, kinds, 0, &side[count]) !=
+				KIND_NONE)
+			count++;
+		else
+			ok = false;
+		if (ok == false && count > 0) {
+			*from = p;
+			ok = true;
+			break;
+		}
+	}
+	if (once != NULL && found == false && count > 0)
+		found = take_word(from, end, once);
+	if (count == 4 && strcmp(side[3].data, side[1].data) == 0)
+		count = 3;
+	if (count == 3 && strcmp(side[2].data, side[0].data) == 0)
+		count = 2;
+	if (count == 2 && strcmp(side[1].data, side[0].data) == 0)
+		count = 1;
+	for (i = 0; i < count; i++)
+		put_word(out, side[i].data);
+	if (found && count > 0)
+		put_word(out, once);
+	for (i = 0; i < 4; i++)
+		free(side[i].data);
+	return ok && count > 0;
+}
+
+/** Read border-image-repeat: one or two words. */
+static bool image_repeat(const char **from, const char *end, struct text *out)
+{
+	static const char *const words[] = { "stretch", "repeat", "round",
+			"space" };
+	int i, k;
+
+	for (i = 0; i < 4 && take_word(from, end, words[i]) == false; i++)
+		;
+	if (i == 4)
+		return false;
+	put(out, words[i]);
+	for (k = 0; k < 4 && take_word(from, end, words[k]) == false; k++)
+		;
+	if (k < 4 && k != i)
+		put_word(out, words[k]);
+	return true;
+}
+
 /** Read a side of scroll-padding: auto or a size. */
 static bool scroll_side(const char **from, const char *end, struct text *out)
 {
@@ -2897,6 +2982,12 @@ bool css__value_text(enum css_properties_e prop, const char **from,
 	case CSS_PROP_CONTAIN_INTRINSIC_WIDTH:
 	case CSS_PROP_CONTAIN_INTRINSIC_HEIGHT:
 		return intrinsic(from, end, out);
+	case CSS_PROP_OUTLINE_OFFSET:
+		if (take_word(from, end, "inset")) {
+			put(out, "inset");
+			return true;
+		}
+		return amount(from, end, KIND_LENGTH, ANY, out) != KIND_NONE;
 	case CSS_PROP_SCROLL_MARGIN_TOP:
 	case CSS_PROP_SCROLL_MARGIN_RIGHT:
 	case CSS_PROP_SCROLL_MARGIN_BOTTOM:
@@ -2919,6 +3010,19 @@ bool css__value_text(enum css_properties_e prop, const char **from,
 		return text_edge(from, end, out);
 	case CSS_PROP_CARET_COLOR:
 		return caret_colour(from, end, NULL, out);
+	case CSS_PROP_ACCENT_COLOR:
+		return accent_colour(from, end, NULL, out);
+	case CSS_PROP_BORDER_IMAGE_SLICE:
+		return image_sides(from, end, KIND_NUMBER | KIND_PERCENT, NULL,
+				"fill", out);
+	case CSS_PROP_BORDER_IMAGE_WIDTH:
+		return image_sides(from, end, KIND_NUMBER | KIND_LP, "auto",
+				NULL, out);
+	case CSS_PROP_BORDER_IMAGE_OUTSET:
+		return image_sides(from, end, KIND_NUMBER | KIND_LENGTH, NULL,
+				NULL, out);
+	case CSS_PROP_BORDER_IMAGE_REPEAT:
+		return image_repeat(from, end, out);
 	case CSS_PROP_FONT_FEATURE_SETTINGS:
 		return font_settings(from, end, false, out);
 	case CSS_PROP_FONT_VARIATION_SETTINGS:
@@ -3076,7 +3180,15 @@ static const struct {
 	{ "backdrop-filter", CSS_PROP_BACKDROP_FILTER, "none" },
 	{ "will-change", CSS_PROP_WILL_CHANGE, "auto" },
 	{ "overflow-clip-margin", CSS_PROP_OVERFLOW_CLIP_MARGIN, "0px" },
-	{ "text-orientation", CSS_PROP_TEXT_ORIENTATION, "mixed" }
+	{ "text-orientation", CSS_PROP_TEXT_ORIENTATION, "mixed" },
+	{ "border-image-repeat", CSS_PROP_BORDER_IMAGE_REPEAT, "stretch" },
+	{ "border-image-outset", CSS_PROP_BORDER_IMAGE_OUTSET, "0" },
+	{ "border-image-width", CSS_PROP_BORDER_IMAGE_WIDTH, "1" },
+	{ "border-image-slice", CSS_PROP_BORDER_IMAGE_SLICE, "100%" },
+	{ "baseline-source", CSS_PROP_BASELINE_SOURCE, "auto" },
+	{ "field-sizing", CSS_PROP_FIELD_SIZING, "fixed" },
+	{ "accent-color", CSS_PROP_ACCENT_COLOR, "auto" },
+	{ "outline-offset", CSS_PROP_OUTLINE_OFFSET, "0px" }
 };
 
 /** Values that are numbers in a style, not text */
@@ -3324,6 +3436,8 @@ static css_error parse_text(css_language *c, const parserutils_vector *vector,
 		ok = split != NULL ? split(&from, end, &parts) :
 				props[0] == CSS_PROP_CARET_COLOR ?
 				caret_colour(&from, end, c, &parts.value[0]) :
+				props[0] == CSS_PROP_ACCENT_COLOR ?
+				accent_colour(&from, end, c, &parts.value[0]) :
 				props[0] == CSS_PROP_TEXT_DECORATION_COLOR ||
 				props[0] == CSS_PROP_TEXT_EMPHASIS_COLOR ?
 				colour_text(&from, end, c, &parts.value[0]) :
@@ -3355,6 +3469,20 @@ css_error css__style_append_text(css_language *c, css_style *result,
 {
 	return value == NULL ? css__stylesheet_style_appendOPV(result, prop, 0,
 			VALUE_TEXT_INITIAL) : append(c, result, prop, value);
+}
+
+/* exported function documented in parse/properties/utils.h */
+css_error css__style_check_text(css_language *c, css_style *result,
+		uint32_t prop, const char *value)
+{
+	const char *from = value, *end = value + strlen(value);
+	struct text t = { 0 };
+	css_error error = CSS_INVALID;
+
+	if (css__value_text(prop, &from, end, &t) && css__text_end(&from, end))
+		error = t.failed ? CSS_NOMEM : append(c, result, prop, t.data);
+	free(t.data);
+	return error;
 }
 
 /* exported function documented in value_text.h */
@@ -4156,6 +4284,14 @@ TEXT_PROPERTY(mask_origin, CSS_PROP_MASK_ORIGIN)
 TEXT_PROPERTY(will_change, CSS_PROP_WILL_CHANGE)
 TEXT_PROPERTY(overflow_clip_margin, CSS_PROP_OVERFLOW_CLIP_MARGIN)
 TEXT_PROPERTY(text_orientation, CSS_PROP_TEXT_ORIENTATION)
+TEXT_PROPERTY(border_image_repeat, CSS_PROP_BORDER_IMAGE_REPEAT)
+TEXT_PROPERTY(border_image_outset, CSS_PROP_BORDER_IMAGE_OUTSET)
+TEXT_PROPERTY(border_image_width, CSS_PROP_BORDER_IMAGE_WIDTH)
+TEXT_PROPERTY(border_image_slice, CSS_PROP_BORDER_IMAGE_SLICE)
+TEXT_PROPERTY(baseline_source, CSS_PROP_BASELINE_SOURCE)
+TEXT_PROPERTY(field_sizing, CSS_PROP_FIELD_SIZING)
+TEXT_PROPERTY(accent_color, CSS_PROP_ACCENT_COLOR)
+TEXT_PROPERTY(outline_offset, CSS_PROP_OUTLINE_OFFSET)
 
 /** Give an end the value it has when it is left out. */
 static void default_end(struct parts *parts, int start, int stop)

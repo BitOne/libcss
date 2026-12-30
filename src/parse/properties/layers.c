@@ -278,7 +278,19 @@ static bool take_angle(css_language *c, const parserutils_vector *vector,
 	int32_t start = *ctx;
 	css_fixed angle;
 	uint32_t unit;
+	enum unit type;
+	double v;
 
+	if (token != NULL && css__is_calc(c, token)) {
+		if (css__math_work_out(c, vector, ctx, &v, &type) == false ||
+				type != UNIT_DEG) {
+			*ctx = start;
+			return false;
+		}
+		add_number(t, FLTTOFIX(v));
+		add(t, "deg");
+		return true;
+	}
 	if (token == NULL || (token->type != CSS_TOKEN_DIMENSION &&
 			token->type != CSS_TOKEN_NUMBER))
 		return false;
@@ -504,12 +516,17 @@ static css_error take_attachment(css_language *c,
 static css_error take_clip(css_language *c, const parserutils_vector *vector,
 		int32_t *ctx, struct text *t)
 {
-	static const char *const words[] = { "text", "border-area", NULL };
-	const char *word = take_word(vector, ctx, words);
+	static const char *const texts[] = { "text", NULL };
+	static const char *const areas[] = { "border-area", NULL };
+	bool text = take_word(vector, ctx, texts) != NULL;
+	bool area = take_word(vector, ctx, areas) != NULL;
 
-	if (word == NULL)
+	if (area && text == false)
+		text = take_word(vector, ctx, texts) != NULL;
+	if (area == false && text == false)
 		return take_box(c, vector, ctx, t);
-	add(t, word);
+	add(t, area && text ? "border-area text" : area ? "border-area" :
+			"text");
 	return CSS_OK;
 }
 
@@ -646,7 +663,8 @@ static css_error take_shape(css_language *c, const parserutils_vector *vector,
 		else
 			any = true;
 		if ((shape[0] == 'c' && lengths == 2) || (shape[0] == 'e' &&
-				lengths == 1)) {
+				lengths == 1) || (lengths == 1 && length.s !=
+				NULL && strchr(length.s, '%') != NULL)) {
 			free(length.s);
 			return CSS_INVALID;
 		}
@@ -695,11 +713,21 @@ static css_error take_shape(css_language *c, const parserutils_vector *vector,
 static bool take_stop(css_language *c, const parserutils_vector *vector,
 		int32_t *ctx, struct text *t, bool conic)
 {
-	const css_token *token = peek(vector, ctx);
+	const size_t length = t->length;
+	int32_t start = *ctx;
 
-	if (conic && (token == NULL || token->type != CSS_TOKEN_PERCENTAGE))
-		return take_angle(c, vector, ctx, t);
-	return take_length(c, vector, ctx, t, true, true);
+	if (conic == false)
+		return take_length(c, vector, ctx, t, true, true);
+	if (take_angle(c, vector, ctx, t))
+		return true;
+	if (take_length(c, vector, ctx, t, true, true) && t->s != NULL &&
+			t->s[t->length - 1] == '%')
+		return true;
+	*ctx = start;
+	t->length = length;
+	if (t->s != NULL)
+		t->s[length] = 0;
+	return false;
 }
 
 /** Take the rest of a gradient after its name. */
@@ -1820,6 +1848,142 @@ css_error css__parse_mask(css_language *c,
 				part[i].s);
 out:
 	for (i = 0; i < MASK_COUNT; i++)
+		free(part[i].s);
+	if (error != CSS_OK)
+		*ctx = start;
+	return error;
+}
+
+/** Parse border-image-source. */
+css_error css__parse_border_image_source(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result)
+{
+	struct text t = { 0 };
+	int32_t start = *ctx;
+	opcode_t op = CSS_PROP_BORDER_IMAGE_SOURCE;
+	css_error error;
+
+	if (take_flag(c, vector, ctx, result, &op, 1, &error) == false) {
+		error = take_image(c, vector, ctx, &t);
+		if (error == CSS_OK)
+			error = t.failed ? CSS_NOMEM : put_text(c, result, op,
+					strcmp(t.s, "none") == 0 ? NULL : t.s);
+	}
+	free(t.s);
+	if (error != CSS_OK)
+		*ctx = start;
+	return error;
+}
+
+/** Parts of a border image */
+enum border_image_part {
+	BORDER_IMAGE_SLICE,
+	BORDER_IMAGE_WIDTH,
+	BORDER_IMAGE_OUTSET,
+	BORDER_IMAGE_REPEAT,
+	BORDER_IMAGE_SOURCE,
+	BORDER_IMAGE_COUNT
+};
+
+/** Take a number, a word or a calc() of a border image. */
+static bool take_side(css_language *c, const parserutils_vector *vector,
+		int32_t *ctx, struct text *t)
+{
+	static const char *const known[] = { "fill", "auto", NULL };
+	const css_token *token = peek(vector, ctx);
+	const char *word = take_word(vector, ctx, known);
+
+	if (word == NULL && (token == NULL ||
+			(token->type != CSS_TOKEN_NUMBER &&
+			token->type != CSS_TOKEN_DIMENSION &&
+			token->type != CSS_TOKEN_PERCENTAGE)))
+		return false;
+	if (t->length > 0)
+		add(t, " ");
+	if (word != NULL) {
+		add(t, word);
+		return true;
+	}
+	add_bytes(t, lwc_string_data(token->idata),
+			lwc_string_length(token->idata));
+	if (token->type == CSS_TOKEN_PERCENTAGE)
+		add(t, "%");
+	parserutils_vector_iterate(vector, ctx);
+	return true;
+}
+
+/** Parse border-image. */
+css_error css__parse_border_image(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result)
+{
+	static const opcode_t ops[BORDER_IMAGE_COUNT] = {
+			CSS_PROP_BORDER_IMAGE_SLICE,
+			CSS_PROP_BORDER_IMAGE_WIDTH,
+			CSS_PROP_BORDER_IMAGE_OUTSET,
+			CSS_PROP_BORDER_IMAGE_REPEAT,
+			CSS_PROP_BORDER_IMAGE_SOURCE };
+	static const char *const usual[BORDER_IMAGE_COUNT] = { "100%", "1",
+			"0", "stretch", "none" };
+	static const char *const repeats[] = { "stretch", "repeat", "round",
+			"space", NULL };
+	struct text part[BORDER_IMAGE_COUNT] = { { 0 } };
+	int32_t start = *ctx;
+	css_error error;
+	int i;
+
+	if (take_flag(c, vector, ctx, result, ops, BORDER_IMAGE_COUNT, &error))
+		return error;
+	error = CSS_OK;
+	for (;;) {
+		const char *word;
+
+		if (part[BORDER_IMAGE_SLICE].s == NULL && take_side(c, vector,
+				ctx, &part[BORDER_IMAGE_SLICE])) {
+			while (take_side(c, vector, ctx,
+					&part[BORDER_IMAGE_SLICE]))
+				;
+			for (i = BORDER_IMAGE_WIDTH; i <= BORDER_IMAGE_OUTSET &&
+					take_char(vector, ctx, '/'); i++)
+				while (take_side(c, vector, ctx, &part[i]))
+					;
+			if (part[i - 1].s == NULL)
+				error = CSS_INVALID;
+			continue;
+		}
+		word = part[BORDER_IMAGE_REPEAT].s != NULL ? NULL :
+				take_word(vector, ctx, repeats);
+		if (word != NULL) {
+			add(&part[BORDER_IMAGE_REPEAT], word);
+			word = take_word(vector, ctx, repeats);
+			if (word != NULL) {
+				add(&part[BORDER_IMAGE_REPEAT], " ");
+				add(&part[BORDER_IMAGE_REPEAT], word);
+			}
+			continue;
+		}
+		if (part[BORDER_IMAGE_SOURCE].s != NULL || take_image(c,
+				vector, ctx, &part[BORDER_IMAGE_SOURCE]) !=
+				CSS_OK)
+			break;
+	}
+	for (i = 0; i < BORDER_IMAGE_COUNT; i++)
+		if (part[i].s != NULL)
+			break;
+	if (i == BORDER_IMAGE_COUNT)
+		error = CSS_INVALID;
+	for (i = 0; i < BORDER_IMAGE_COUNT && error == CSS_OK; i++) {
+		if (part[i].s != NULL && i < BORDER_IMAGE_REPEAT)
+			error = css__style_check_text(c, result, ops[i],
+					part[i].s);
+		else
+			error = part[i].failed ? CSS_NOMEM : put_text(c,
+					result, ops[i], part[i].s == NULL ||
+					strcmp(part[i].s, usual[i]) == 0 ?
+					NULL : part[i].s);
+	}
+	for (i = 0; i < BORDER_IMAGE_COUNT; i++)
 		free(part[i].s);
 	if (error != CSS_OK)
 		*ctx = start;

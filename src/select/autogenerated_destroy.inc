@@ -6,6 +6,8 @@
  */
 
 
+if (style->i.accent_color != NULL)
+	lwc_string_unref(style->i.accent_color);
 /* set_align_content(style, 0, 0, CSS_UNIT_PX); */
 /* set_align_items(style, 0, 0, CSS_UNIT_PX); */
 /* set_align_self(style, 0, 0, CSS_UNIT_PX); */
@@ -38,6 +40,8 @@ if (style->i.background_repeats != NULL)
 	lwc_string_unref(style->i.background_repeats);
 if (style->i.background_size != NULL)
 	lwc_string_unref(style->i.background_size);
+if (style->i.baseline_source != NULL)
+	lwc_string_unref(style->i.baseline_source);
 /* set_border_bottom_color(style, 0, 0, CSS_UNIT_PX); */
 if (style->i.border_bottom_left_radius != NULL)
 	lwc_string_unref(style->i.border_bottom_left_radius);
@@ -46,6 +50,16 @@ if (style->i.border_bottom_right_radius != NULL)
 /* set_border_bottom_style(style, 0, 0, CSS_UNIT_PX); */
 /* set_border_bottom_width(style, 0, 0, CSS_UNIT_PX); */
 /* set_border_collapse(style, 0, 0, CSS_UNIT_PX); */
+if (style->i.border_image_outset != NULL)
+	lwc_string_unref(style->i.border_image_outset);
+if (style->i.border_image_repeat != NULL)
+	lwc_string_unref(style->i.border_image_repeat);
+if (style->i.border_image_slice != NULL)
+	lwc_string_unref(style->i.border_image_slice);
+if (style->i.border_image_source != NULL)
+	lwc_string_unref(style->i.border_image_source);
+if (style->i.border_image_width != NULL)
+	lwc_string_unref(style->i.border_image_width);
 /* set_border_left_color(style, 0, 0, CSS_UNIT_PX); */
 /* set_border_left_style(style, 0, 0, CSS_UNIT_PX); */
 /* set_border_left_width(style, 0, 0, CSS_UNIT_PX); */
@@ -105,6 +119,8 @@ if (style->i.content_visibility != NULL)
 /* set_direction(style, 0, 0, CSS_UNIT_PX); */
 /* set_display(style, 0, 0, CSS_UNIT_PX); */
 /* set_empty_cells(style, 0, 0, CSS_UNIT_PX); */
+if (style->i.field_sizing != NULL)
+	lwc_string_unref(style->i.field_sizing);
 /* set_fill_opacity(style, 0, 0, CSS_UNIT_PX); */
 if (style->i.filter != NULL)
 	lwc_string_unref(style->i.filter);
@@ -235,6 +251,8 @@ if (style->i.object_position != NULL)
 /* set_order(style, 0, 0, CSS_UNIT_PX); */
 /* set_orphans(style, 0, 0, CSS_UNIT_PX); */
 /* set_outline_color(style, 0, 0, CSS_UNIT_PX); */
+if (style->i.outline_offset != NULL)
+	lwc_string_unref(style->i.outline_offset);
 /* set_outline_style(style, 0, 0, CSS_UNIT_PX); */
 /* set_outline_width(style, 0, 0, CSS_UNIT_PX); */
 if (style->i.overflow_clip_margin != NULL)

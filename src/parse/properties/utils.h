@@ -296,6 +296,18 @@ css_error css__parse_image_set(css_language *c,
 		lwc_string **url);
 
 /**
+ * Check a value that is kept as text and add it to a style.
+ *
+ * \param c       Parsing context
+ * \param result  Style to add to
+ * \param prop    The property
+ * \param value   The value, in any form
+ * \return CSS_OK, CSS_INVALID or CSS_NOMEM
+ */
+css_error css__style_check_text(css_language *c, css_style *result,
+		uint32_t prop, const char *value);
+
+/**
  * Parse an image of any kind.
  *
  * \param c       Parsing context

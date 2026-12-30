@@ -99,14 +99,14 @@ css_error css__parse_outline(css_language *c,
 			goto css__parse_outline_cleanup;
 		}
 
-		if ((color) &&
-			   (error = css__parse_outline_color(c, vector, ctx,
-				color_style)) == CSS_OK) {
-			color = false;
-		} else if ((style) &&
+		if ((style) &&
 			   (error = css__parse_outline_style(c, vector,
 				ctx, style_style)) == CSS_OK) {
 			style = false;
+		} else if ((color) &&
+			   (error = css__parse_outline_color(c, vector, ctx,
+				color_style)) == CSS_OK) {
+			color = false;
 		} else if ((width) &&
 		    (error = css__parse_outline_width(c, vector,
 				ctx, width_style)) == CSS_OK) {
@@ -128,7 +128,7 @@ css_error css__parse_outline(css_language *c,
 	if (color) {
 		error = css__stylesheet_style_appendOPV(color_style,
 				CSS_PROP_OUTLINE_COLOR,
-				0, OUTLINE_COLOR_INVERT);
+				0, OUTLINE_COLOR_CURRENT_COLOR);
 		if (error != CSS_OK) {
 			goto css__parse_outline_cleanup;
 		}

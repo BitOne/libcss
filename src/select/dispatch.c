@@ -1022,5 +1022,41 @@ struct prop_table prop_dispatch[CSS_N_PROPERTIES] = {
 	{
 		PROPERTY_FUNCS(text_orientation),
 		1
+	},
+	{
+		PROPERTY_FUNCS(border_image_repeat),
+		0
+	},
+	{
+		PROPERTY_FUNCS(border_image_outset),
+		0
+	},
+	{
+		PROPERTY_FUNCS(border_image_width),
+		0
+	},
+	{
+		PROPERTY_FUNCS(border_image_slice),
+		0
+	},
+	{
+		PROPERTY_FUNCS(border_image_source),
+		0
+	},
+	{
+		PROPERTY_FUNCS(baseline_source),
+		0
+	},
+	{
+		PROPERTY_FUNCS(field_sizing),
+		0
+	},
+	{
+		PROPERTY_FUNCS(accent_color),
+		0
+	},
+	{
+		PROPERTY_FUNCS(outline_offset),
+		0
 	}
 };

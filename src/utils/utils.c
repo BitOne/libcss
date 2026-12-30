@@ -5,6 +5,9 @@
  * Copyright 2007-9 John-Mark Bell <jmb@netsurf-browser.org>
  */
 
+#include <stdlib.h>
+#include <string.h>
+
 #include "utils/utils.h"
 
 css_fixed css__number_from_lwc_string(lwc_string *string,
@@ -21,9 +24,46 @@ css_fixed css__number_from_lwc_string(lwc_string *string,
 			consumed);
 }
 
+/**
+ * Read a number with an exponent.
+ *
+ * \param data  The number
+ * \param len   Bytes of the number up to the letter of the exponent
+ * \param end   Bytes that may be read
+ * \param out   Updated to the number, as near as it can be
+ * \return bytes of the number, or 0 if there is no exponent
+ */
+static size_t number_with_exponent(const uint8_t *data, size_t len, size_t end,
+		css_fixed *out)
+{
+	char text[64], *stop;
+	size_t i = len + 1;
+	double v;
+
+	if (len >= end || (data[len] | 0x20) != 'e')
+		return 0;
+	if (i < end && (data[i] == '+' || data[i] == '-'))
+		i++;
+	if (i >= end || data[i] < '0' || data[i] > '9')
+		return 0;
+	while (i < end && data[i] >= '0' && data[i] <= '9')
+		i++;
+	if (i >= sizeof(text))
+		return 0;
+	memcpy(text, data, i);
+	text[i] = '\0';
+	v = strtod(text, &stop) * (1 << CSS_RADIX_POINT);
+	*out = v >= INT32_MAX ? INT32_MAX : v <= INT32_MIN ? INT32_MIN :
+			(css_fixed) (v < 0 ? v - 0.5 : v + 0.5);
+	return i;
+}
+
 css_fixed css__number_from_string(const uint8_t *data, size_t len,
 		bool int_only, size_t *consumed)
 {
+	const size_t all = len;
+	css_fixed large;
+	size_t length;
 	const uint8_t *ptr = data;
 	int sign = 1;
 	int32_t intpart = 0;
@@ -102,6 +142,14 @@ css_fixed css__number_from_string(const uint8_t *data, size_t len,
 	}
 
 	*consumed = ptr - data;
+
+	if (int_only == false) {
+		length = number_with_exponent(data, *consumed, all, &large);
+		if (length > 0) {
+			*consumed = length;
+			return large;
+		}
+	}
 
 	if (sign > 0) {
 		/* If the result is larger than we can represent,

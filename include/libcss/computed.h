@@ -975,6 +975,24 @@ lwc_string *css_computed_user_select(
 		const css_computed_style *style);
 lwc_string *css_computed_resize(
 		const css_computed_style *style);
+lwc_string *css_computed_outline_offset(
+		const css_computed_style *style);
+lwc_string *css_computed_accent_color(
+		const css_computed_style *style);
+lwc_string *css_computed_field_sizing(
+		const css_computed_style *style);
+lwc_string *css_computed_baseline_source(
+		const css_computed_style *style);
+lwc_string *css_computed_border_image_source(
+		const css_computed_style *style);
+lwc_string *css_computed_border_image_slice(
+		const css_computed_style *style);
+lwc_string *css_computed_border_image_width(
+		const css_computed_style *style);
+lwc_string *css_computed_border_image_outset(
+		const css_computed_style *style);
+lwc_string *css_computed_border_image_repeat(
+		const css_computed_style *style);
 lwc_string *css_computed_content_visibility(
 		const css_computed_style *style);
 lwc_string *css_computed_text_box_trim(

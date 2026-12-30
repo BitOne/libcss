@@ -31,7 +31,13 @@ struct container {
 	css_fixed width;			/**< Width of its content */
 	css_fixed height;			/**< Height of its content */
 	const css_unit_ctx *unit_ctx;		/**< Unit conversion context */
+	css_select_state *state;		/**< The selection */
+	void *node;				/**< Its element */
 };
+
+/** Find the containers around a node that sizes are relative to. */
+static void find_sizes(css_select_state *state, void *node, css_fixed *width,
+		css_fixed *height);
 
 /** Get the axes of a size feature. Other features have none. */
 static unsigned int axes_of_feature(const css_mq_feature *feat)
@@ -126,6 +132,26 @@ static css_mq_value to_px(const css_mq_value *value,
 		const struct container *box)
 {
 	css_mq_value px = *value;
+	css_fixed w, h, size;
+	void *node = box->node;
+	bool turned;
+
+	if (px.type == CSS_MQ_VALUE_TYPE_DIM && px.container != 0) {
+		if (box->state->handler->node_shown_parent(box->state->pw,
+				node, &node) != CSS_OK)
+			node = NULL;
+		find_sizes(box->state, node, &w, &h);
+		turned = css_computed_writing_mode(box->style) !=
+				CSS_WRITING_MODE_HORIZONTAL_TB;
+		size = px.container == 's' ? min(w, h) :
+				px.container == 'l' ? max(w, h) :
+				px.container == 'w' ||
+				px.container == (turned ? 'b' : 'i') ? w : h;
+		px.data.dim.len = ((int64_t)px.data.dim.len * size / 100) >>
+				CSS_RADIX_POINT;
+		px.data.dim.unit = UNIT_PX;
+		px.container = 0;
+	}
 
 	if (px.type == CSS_MQ_VALUE_TYPE_DIM && px.data.dim.unit != UNIT_PX &&
 			(px.data.dim.unit & (UNIT_ANGLE | UNIT_TIME |
@@ -245,7 +271,7 @@ static void *first_container(css_select_state *state,
 static bool match_query(css_select_state *state,
 		const css_container_query *query, css_pseudo_element pseudo)
 {
-	struct container box = { NULL, 0, 0, state->unit_ctx };
+	struct container box = { NULL, 0, 0, state->unit_ctx, state, NULL };
 	unsigned int axes = AXIS_NONE;
 	void *node;
 
@@ -253,6 +279,7 @@ static bool match_query(css_select_state *state,
 			query->cond->op == 0)
 		return false;
 	for (node = first_container(state, pseudo); node != NULL;) {
+		box.node = node;
 		if (state->handler->node_container(state->pw, node,
 				&box.style, &box.width, &box.height) != CSS_OK)
 			return false;
@@ -291,32 +318,37 @@ bool css__container_applies(css_select_state *state, const css_rule *rule,
 	return true;
 }
 
-/* Function documented in container.h */
-void css__container_sizes(css_container_units *units)
+/* Function documented at its declaration */
+static void find_sizes(css_select_state *state, void *node, css_fixed *width,
+		css_fixed *height)
 {
-	css_select_state *state = units->state;
 	const css_computed_style *style;
 	unsigned int missing = AXIS_WIDTH | AXIS_HEIGHT, axes;
 	css_fixed w, h;
-	void *node;
 
-	units->known = true;
 	state->unsteady = true;
-	units->width = state->unit_ctx->viewport_width;
-	units->height = state->unit_ctx->viewport_height;
-	node = first_container(state, units->pseudo);
+	*width = state->unit_ctx->viewport_width;
+	*height = state->unit_ctx->viewport_height;
 	while (node != NULL && missing != 0) {
 		if (state->handler->node_container(state->pw, node, &style,
 				&w, &h) != CSS_OK)
 			return;
 		axes = style != NULL ? axes_of_style(style) & missing : 0;
 		if (axes & AXIS_WIDTH)
-			units->width = w;
+			*width = w;
 		if (axes & AXIS_HEIGHT)
-			units->height = h;
+			*height = h;
 		missing &= ~axes;
 		if (state->handler->node_shown_parent(state->pw, node, &node) !=
 				CSS_OK)
 			return;
 	}
+}
+
+/* Function documented in container.h */
+void css__container_sizes(css_container_units *units)
+{
+	units->known = true;
+	find_sizes(units->state, first_container(units->state, units->pseudo),
+			&units->width, &units->height);
 }

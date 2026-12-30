@@ -428,7 +428,9 @@ uint8_t css_computed_letter_spacing(const css_computed_style *style,
 uint8_t css_computed_outline_color(const css_computed_style *style,
 		css_color *color)
 {
-	return get_outline_color(style, color);
+	if (get_outline_color(style, color) == CSS_OUTLINE_COLOR_CURRENT_COLOR)
+		css_computed_color(style, color);
+	return CSS_OUTLINE_COLOR_COLOR;
 }
 
 uint8_t css_computed_outline_width(const css_computed_style *style,
@@ -1901,7 +1903,8 @@ static css_error compute_absolute_texts(css_computed_style *style,
 		TEXT(scroll_margin_right), TEXT(scroll_margin_bottom),
 		TEXT(scroll_margin_left), TEXT(scroll_padding_top),
 		TEXT(scroll_padding_right), TEXT(scroll_padding_bottom),
-		TEXT(scroll_padding_left)
+		TEXT(scroll_padding_left), TEXT(outline_offset),
+		TEXT(border_image_width), TEXT(border_image_outset)
 	};
 #undef TEXT
 	lwc_string *text, *old;
@@ -1947,6 +1950,23 @@ static css_error compute_line_units(const css_computed_style *parent,
 		error = set_line_height(style, type, css_unit_len2css_px(
 				parent, unit_ctx, length, unit), CSS_UNIT_PX);
 	return error;
+}
+
+/** Make the width of the outline a whole number of pixels, at least one. */
+static css_error compute_outline_width(css_computed_style *style,
+		const css_unit_ctx *unit_ctx)
+{
+	css_fixed length = 0;
+	css_unit unit = CSS_UNIT_PX;
+	uint8_t type = get_outline_width(style, &length, &unit);
+
+	if (unit == CSS_UNIT_CALC || (unit == CSS_UNIT_PX &&
+			(length & ((1 << CSS_RADIX_POINT) - 1)) == 0))
+		return CSS_OK;
+	length = css_unit_len2css_px(style, unit_ctx, length, unit);
+	if (length > 0)
+		length = max(INTTOFIX(1), INTTOFIX(FIXTOINT(length)));
+	return set_outline_width(style, type, length, CSS_UNIT_PX);
 }
 
 /**
@@ -2171,18 +2191,13 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
 	if (error != CSS_OK)
 		return error;
 
-	/* Fix up outline-color */
-	error = compute_absolute_color(style,
-			get_outline_color,
-			set_outline_color);
-	if (error != CSS_OK)
-		return error;
-
 	/* Fix up outline-width */
 	error = compute_absolute_border_side_width(style,
 			&ex_size.data.length,
 			get_outline_width,
-		set_outline_width);
+			set_outline_width);
+	if (error == CSS_OK)
+		error = compute_outline_width(style, unit_ctx);
 	if (error != CSS_OK)
 		return error;
 

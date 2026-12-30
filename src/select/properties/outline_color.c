@@ -55,7 +55,8 @@ css_error css__set_outline_color_from_hint(const css_hint *hint,
 
 css_error css__initial_outline_color(css_select_state *state)
 {
-	return set_outline_color(state->computed, CSS_OUTLINE_COLOR_INVERT, 0);
+	return set_outline_color(state->computed,
+			CSS_OUTLINE_COLOR_CURRENT_COLOR, 0);
 }
 
 css_error css__copy_outline_color(
