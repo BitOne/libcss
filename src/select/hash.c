@@ -19,6 +19,7 @@
 
 typedef struct hash_entry {
 	const css_selector *sel;
+	lwc_string *name;	/* insensitive name, NULL if universal */
 	css_bloom sel_chain_bloom[CSS_BLOOM_SIZE];
 	struct hash_entry *next;
 } hash_entry;
@@ -26,6 +27,7 @@ typedef struct hash_entry {
 typedef struct hash_t {
 #define DEFAULT_SLOTS (1<<6)
 	size_t n_slots;
+	size_t n_entries;
 
 	hash_entry *slots;
 } hash_t;
@@ -47,7 +49,7 @@ static hash_entry empty_slot;
 static inline lwc_string *_class_name(const css_selector *selector);
 static inline lwc_string *_id_name(const css_selector *selector);
 static css_error _insert_into_chain(css_selector_hash *ctx, hash_entry *head,
-		const css_selector *selector);
+		const css_selector *selector, lwc_string *name);
 static css_error _remove_from_chain(css_selector_hash *ctx, hash_entry *head,
 		const css_selector *selector);
 
@@ -107,6 +109,38 @@ static inline bool _chain_good_for_element_name(const css_selector *selector,
 	}
 
 	return true;
+}
+
+
+/**
+ * Find the next entry of a chain that can match a node
+ *
+ * \param entry  First entry to look at, or NULL
+ * \param name   Insensitive name to look for
+ * \param req    What is known about the node
+ * \param named  The name is not the name of the element, test that one too
+ * \return the entry, or the empty slot
+ */
+static inline const hash_entry *_find_in_chain(const hash_entry *entry,
+		const lwc_string *name,
+		const struct css_hash_selection_requirments *req, bool named)
+{
+	if (entry == NULL || entry->sel == NULL)
+		return &empty_slot;
+
+	for (; entry != NULL; entry = entry->next) {
+		if (entry->name == name && RULE_HAS_BYTECODE(entry) &&
+				css_bloom_in_bloom(entry->sel_chain_bloom,
+					req->node_bloom) &&
+				(named == false ||
+				_chain_good_for_element_name(entry->sel,
+					&req->qname, req->str->universal)) &&
+				mq_rule_good_for_media(entry->sel->rule,
+					req->unit_ctx, req->media, req->str))
+			return entry;
+	}
+
+	return &empty_slot;
 }
 
 
@@ -223,6 +257,85 @@ css_error css__selector_hash_destroy(css_selector_hash *hash)
 }
 
 /**
+ * Make a table larger when its chains get long
+ *
+ * The order in the chains is kept. All entries of a new chain come from one
+ * chain, so the entry in a slot goes to a slot again. Without memory the table
+ * stays as it is.
+ *
+ * \param ctx    Selector hash
+ * \param table  Table of the hash
+ */
+static void _grow_table(css_selector_hash *ctx, hash_t *table)
+{
+	size_t n_slots = table->n_slots * 4, i;
+	hash_entry *slots, **tails, *entry, *next, *head;
+
+	if (table->n_entries < table->n_slots)
+		return;
+	slots = calloc(n_slots, sizeof(*slots));
+	tails = calloc(n_slots, sizeof(*tails));
+	if (slots == NULL || tails == NULL) {
+		free(slots);
+		free(tails);
+		return;
+	}
+
+	for (i = 0; i < table->n_slots; i++) {
+		head = &table->slots[i];
+		for (entry = head; entry != NULL && entry->sel != NULL;
+				entry = next) {
+			size_t index = lwc_string_hash_value(entry->name) &
+					(n_slots - 1);
+			hash_entry *to = &slots[index];
+
+			next = entry->next;
+			if (tails[index] == NULL) {
+				*to = *entry;
+				if (entry != head) {
+					free(entry);
+					ctx->hash_size -= sizeof(hash_entry);
+				}
+			} else {
+				to = entry;
+				tails[index]->next = to;
+			}
+			to->next = NULL;
+			tails[index] = to;
+		}
+	}
+
+	ctx->hash_size += (n_slots - table->n_slots) * sizeof(hash_entry);
+	free(tails);
+	free(table->slots);
+	table->slots = slots;
+	table->n_slots = n_slots;
+}
+
+/**
+ * Insert an item into a table of a hash
+ *
+ * \param ctx       Selector hash
+ * \param table     Table of the hash
+ * \param name      Name that selects the chain
+ * \param selector  Selector to insert
+ * \return CSS_OK on success, appropriate error otherwise
+ */
+static css_error _insert_into_table(css_selector_hash *ctx, hash_t *table,
+		lwc_string *name, const css_selector *selector)
+{
+	css_error error;
+
+	_grow_table(ctx, table);
+	error = _insert_into_chain(ctx, &table->slots[_hash_name(name) &
+			(table->n_slots - 1)], selector, name->insensitive);
+	if (error == CSS_OK)
+		table->n_entries++;
+
+	return error;
+}
+
+/**
  * Insert an item into a hash
  *
  * \param hash      The hash to insert into
@@ -232,9 +345,7 @@ css_error css__selector_hash_destroy(css_selector_hash *hash)
 css_error css__selector_hash_insert(css_selector_hash *hash,
 		const css_selector *selector)
 {
-	uint32_t index, mask;
 	lwc_string *name;
-	css_error error;
 
 	if (hash == NULL || selector == NULL)
 		return CSS_BADPARM;
@@ -242,32 +353,19 @@ css_error css__selector_hash_insert(css_selector_hash *hash,
 	/* Work out which hash to insert into */
 	if ((name = _id_name(selector)) != NULL) {
 		/* Named ID */
-		mask = hash->ids.n_slots - 1;
-		index = _hash_name(name) & mask;
-
-		error = _insert_into_chain(hash, &hash->ids.slots[index],
-				selector);
+		return _insert_into_table(hash, &hash->ids, name, selector);
 	} else if ((name = _class_name(selector)) != NULL) {
 		/* Named class */
-		mask = hash->classes.n_slots - 1;
-		index = _hash_name(name) & mask;
-
-		error = _insert_into_chain(hash, &hash->classes.slots[index],
-				selector);
+		return _insert_into_table(hash, &hash->classes, name, selector);
 	} else if (lwc_string_length(selector->data.qname.name) != 1 ||
 			lwc_string_data(selector->data.qname.name)[0] != '*') {
 		/* Named element */
-		mask = hash->elements.n_slots - 1;
-		index = _hash_name(selector->data.qname.name) & mask;
-
-		error = _insert_into_chain(hash, &hash->elements.slots[index],
-				selector);
-	} else {
-		/* Universal chain */
-		error = _insert_into_chain(hash, &hash->universal, selector);
+		return _insert_into_table(hash, &hash->elements,
+				selector->data.qname.name, selector);
 	}
 
-	return error;
+	/* Universal chain */
+	return _insert_into_chain(hash, &hash->universal, selector, NULL);
 }
 
 /**
@@ -295,6 +393,8 @@ css_error css__selector_hash_remove(css_selector_hash *hash,
 
 		error = _remove_from_chain(hash, &hash->ids.slots[index],
 				selector);
+		if (error == CSS_OK)
+			hash->ids.n_entries--;
 	} else if ((name = _class_name(selector)) != NULL) {
 		/* Named class */
 		mask = hash->classes.n_slots - 1;
@@ -302,6 +402,8 @@ css_error css__selector_hash_remove(css_selector_hash *hash,
 
 		error = _remove_from_chain(hash, &hash->classes.slots[index],
 				selector);
+		if (error == CSS_OK)
+			hash->classes.n_entries--;
 	} else if (lwc_string_length(selector->data.qname.name) != 1 ||
 			lwc_string_data(selector->data.qname.name)[0] != '*') {
 		/* Named element */
@@ -310,6 +412,8 @@ css_error css__selector_hash_remove(css_selector_hash *hash,
 
 		error = _remove_from_chain(hash, &hash->elements.slots[index],
 				selector);
+		if (error == CSS_OK)
+			hash->elements.n_entries--;
 	} else {
 		/* Universal chain */
 		error = _remove_from_chain(hash, &hash->universal, selector);
@@ -334,58 +438,22 @@ css_error css__selector_hash_find(css_selector_hash *hash,
 		css_selector_hash_iterator *iterator,
 		const css_selector ***matched)
 {
-	uint32_t index, mask;
 	lwc_hash name_hash;
-	hash_entry *head;
 
-	if (hash == NULL || req == NULL || iterator == NULL || matched == NULL)
+	if (hash == NULL || req == NULL || iterator == NULL ||
+			matched == NULL)
 		return CSS_BADPARM;
-
-	/* Find index */
-	mask = hash->elements.n_slots - 1;
 
 	if (lwc_string_caseless_hash_value(req->qname.name,
 			&name_hash) != lwc_error_ok) {
 		return CSS_NOMEM;
 	}
-	index = name_hash & mask;
-
-	head = &hash->elements.slots[index];
-
-	if (head->sel != NULL) {
-		/* Search through chain for first match */
-		while (head != NULL) {
-			lwc_error lerror;
-			bool match = false;
-
-			lerror = lwc_string_isequal(
-					req->qname.name->insensitive,
-					head->sel->data.qname.name->insensitive,
-					&match);
-			if (lerror != lwc_error_ok)
-				return css_error_from_lwc_error(lerror);
-
-			if (match && RULE_HAS_BYTECODE(head)) {
-				if (css_bloom_in_bloom(
-						head->sel_chain_bloom,
-						req->node_bloom) &&
-				    mq_rule_good_for_media(head->sel->rule,
-						req->unit_ctx, req->media,
-						req->str)) {
-					/* Found a match */
-					break;
-				}
-			}
-
-			head = head->next;
-		}
-
-		if (head == NULL)
-			head = &empty_slot;
-	}
 
 	(*iterator) = _iterate_elements;
-	(*matched) = (const css_selector **) head;
+	(*matched) = (const css_selector **) _find_in_chain(
+			&hash->elements.slots[name_hash &
+			(hash->elements.n_slots - 1)],
+			req->qname.name->insensitive, req, false);
 
 	return CSS_OK;
 }
@@ -406,68 +474,23 @@ css_error css__selector_hash_find_by_class(css_selector_hash *hash,
 		css_selector_hash_iterator *iterator,
 		const css_selector ***matched)
 {
-	uint32_t index, mask;
-	lwc_hash class_hash;
-	hash_entry *head;
+	lwc_hash name_hash;
 
 	if (hash == NULL || req == NULL || req->class == NULL ||
-			iterator == NULL || matched == NULL)
+			iterator == NULL ||
+			matched == NULL)
 		return CSS_BADPARM;
 
-	/* Find index */
-	mask = hash->classes.n_slots - 1;
-
 	if (lwc_string_caseless_hash_value(req->class,
-			&class_hash) != lwc_error_ok) {
+			&name_hash) != lwc_error_ok) {
 		return CSS_NOMEM;
-	}
-	index = class_hash & mask;
-
-	head = &hash->classes.slots[index];
-
-	if (head->sel != NULL) {
-		/* Search through chain for first match */
-		while (head != NULL) {
-			lwc_error lerror;
-			lwc_string *n;
-			bool match = false;
-
-			n = _class_name(head->sel);
-			if (n != NULL) {
-				lerror = lwc_string_isequal(
-						req->class->insensitive,
-						n->insensitive, &match);
-				if (lerror != lwc_error_ok)
-					return css_error_from_lwc_error(lerror);
-
-				if (match && RULE_HAS_BYTECODE(head)) {
-					if (css_bloom_in_bloom(
-							head->sel_chain_bloom,
-							req->node_bloom) &&
-					    _chain_good_for_element_name(
-							head->sel,
-							&(req->qname),
-							req->str->universal) &&
-					    mq_rule_good_for_media(
-							head->sel->rule,
-							req->unit_ctx,
-							req->media,
-							req->str)) {
-						/* Found a match */
-						break;
-					}
-				}
-			}
-
-			head = head->next;
-		}
-
-		if (head == NULL)
-			head = &empty_slot;
 	}
 
 	(*iterator) = _iterate_classes;
-	(*matched) = (const css_selector **) head;
+	(*matched) = (const css_selector **) _find_in_chain(
+			&hash->classes.slots[name_hash &
+			(hash->classes.n_slots - 1)],
+			req->class->insensitive, req, true);
 
 	return CSS_OK;
 }
@@ -488,68 +511,23 @@ css_error css__selector_hash_find_by_id(css_selector_hash *hash,
 		css_selector_hash_iterator *iterator,
 		const css_selector ***matched)
 {
-	uint32_t index, mask;
-	lwc_hash id_hash;
-	hash_entry *head;
+	lwc_hash name_hash;
 
 	if (hash == NULL || req == NULL || req->id == NULL ||
-			iterator == NULL || matched == NULL)
+			iterator == NULL ||
+			matched == NULL)
 		return CSS_BADPARM;
 
-	/* Find index */
-	mask = hash->ids.n_slots - 1;
-
 	if (lwc_string_caseless_hash_value(req->id,
-			&id_hash) != lwc_error_ok) {
+			&name_hash) != lwc_error_ok) {
 		return CSS_NOMEM;
-	}
-	index = id_hash & mask;
-
-	head = &hash->ids.slots[index];
-
-	if (head->sel != NULL) {
-		/* Search through chain for first match */
-		while (head != NULL) {
-			lwc_error lerror;
-			lwc_string *n;
-			bool match = false;
-
-			n = _id_name(head->sel);
-			if (n != NULL) {
-				lerror = lwc_string_isequal(
-						req->id->insensitive,
-						n->insensitive, &match);
-				if (lerror != lwc_error_ok)
-					return css_error_from_lwc_error(lerror);
-
-				if (match && RULE_HAS_BYTECODE(head)) {
-					if (css_bloom_in_bloom(
-							head->sel_chain_bloom,
-							req->node_bloom) &&
-					    _chain_good_for_element_name(
-							head->sel,
-							&req->qname,
-							req->str->universal) &&
-					    mq_rule_good_for_media(
-							head->sel->rule,
-							req->unit_ctx,
-							req->media,
-							req->str)) {
-						/* Found a match */
-						break;
-					}
-				}
-			}
-
-			head = head->next;
-		}
-
-		if (head == NULL)
-			head = &empty_slot;
 	}
 
 	(*iterator) = _iterate_ids;
-	(*matched) = (const css_selector **) head;
+	(*matched) = (const css_selector **) _find_in_chain(
+			&hash->ids.slots[name_hash &
+			(hash->ids.n_slots - 1)],
+			req->id->insensitive, req, true);
 
 	return CSS_OK;
 }
@@ -781,14 +759,16 @@ static void print_chain_bloom_details(css_bloom bloom[CSS_BLOOM_SIZE])
  * \param ctx       Selector hash
  * \param head      Head of chain to insert into
  * \param selector  Selector to insert
+ * \param name      Insensitive name that selects the chain, or NULL
  * \return CSS_OK    on success,
  *         CSS_NOMEM on memory exhaustion.
  */
 css_error _insert_into_chain(css_selector_hash *ctx, hash_entry *head,
-		const css_selector *selector)
+		const css_selector *selector, lwc_string *name)
 {
 	if (head->sel == NULL) {
 		head->sel = selector;
+		head->name = name;
 		head->next = NULL;
 		css__chain_bloom_generate(selector, head->sel_chain_bloom);
 
@@ -829,6 +809,7 @@ css_error _insert_into_chain(css_selector_hash *ctx, hash_entry *head,
 		}
 
 		entry->sel = selector;
+		entry->name = name;
 		css__chain_bloom_generate(selector, entry->sel_chain_bloom);
 
 #ifdef PRINT_CHAIN_BLOOM_DETAILS
@@ -871,8 +852,10 @@ css_error _remove_from_chain(css_selector_hash *ctx, hash_entry *head,
 
 	if (prev == NULL) {
 		if (search->next != NULL) {
-			head->sel = search->next->sel;
-			head->next = search->next->next;
+			search = head->next;
+			*head = *search;
+			free(search);
+			ctx->hash_size -= sizeof(hash_entry);
 		} else {
 			head->sel = NULL;
 			head->next = NULL;
@@ -902,41 +885,9 @@ css_error _iterate_elements(
 		const css_selector **current,
 		const css_selector ***next)
 {
-	const hash_entry *head = (const hash_entry *) current;
-	bool match = false;
-	lwc_error lerror = lwc_error_ok;
-	lwc_string *name;
-
-	name = req->qname.name;
-	head = head->next;
-
-	if (head != NULL && head->sel != NULL) {
-		/* Search through chain for first match */
-		while (head != NULL) {
-			lerror = lwc_string_caseless_isequal(name,
-					head->sel->data.qname.name, &match);
-			if (lerror != lwc_error_ok)
-				return css_error_from_lwc_error(lerror);
-
-			if (match && RULE_HAS_BYTECODE(head)) {
-				if (css_bloom_in_bloom(
-						head->sel_chain_bloom,
-						req->node_bloom) &&
-				    mq_rule_good_for_media(head->sel->rule,
-						req->unit_ctx, req->media,
-						req->str)) {
-					/* Found a match */
-					break;
-				}
-			}
-			head = head->next;
-		}
-	}
-
-	if (head == NULL)
-		head = &empty_slot;
-
-	(*next) = (const css_selector **) head;
+	(*next) = (const css_selector **) _find_in_chain(
+			((const hash_entry *) current)->next,
+			req->qname.name->insensitive, req, false);
 
 	return CSS_OK;
 }
@@ -955,51 +906,9 @@ css_error _iterate_classes(
 		const css_selector **current,
 		const css_selector ***next)
 {
-	const hash_entry *head = (const hash_entry *) current;
-	bool match = false;
-	lwc_error lerror = lwc_error_ok;
-	lwc_string *name, *ref;
-
-	ref = req->class;
-	head = head->next;
-
-	if (head != NULL && head->sel != NULL) {
-		/* Search through chain for first match */
-		while (head != NULL) {
-			name = _class_name(head->sel);
-
-			if (name != NULL) {
-				lerror = lwc_string_caseless_isequal(
-						ref, name, &match);
-				if (lerror != lwc_error_ok)
-					return css_error_from_lwc_error(lerror);
-
-				if (match && RULE_HAS_BYTECODE(head)) {
-					if (css_bloom_in_bloom(
-							head->sel_chain_bloom,
-							req->node_bloom) &&
-					    _chain_good_for_element_name(
-							head->sel,
-							&(req->qname),
-							req->str->universal) &&
-					    mq_rule_good_for_media(
-							head->sel->rule,
-							req->unit_ctx,
-							req->media,
-							req->str)) {
-						/* Found a match */
-						break;
-					}
-				}
-			}
-			head = head->next;
-		}
-	}
-
-	if (head == NULL)
-		head = &empty_slot;
-
-	(*next) = (const css_selector **) head;
+	(*next) = (const css_selector **) _find_in_chain(
+			((const hash_entry *) current)->next,
+			req->class->insensitive, req, true);
 
 	return CSS_OK;
 }
@@ -1018,51 +927,9 @@ css_error _iterate_ids(
 		const css_selector **current,
 		const css_selector ***next)
 {
-	const hash_entry *head = (const hash_entry *) current;
-	bool match = false;
-	lwc_error lerror = lwc_error_ok;
-	lwc_string *name, *ref;
-
-	ref = req->id;
-	head = head->next;
-
-	if (head != NULL && head->sel != NULL) {
-		/* Search through chain for first match */
-		while (head != NULL) {
-			name = _id_name(head->sel);
-
-			if (name != NULL) {
-				lerror = lwc_string_caseless_isequal(
-						ref, name, &match);
-				if (lerror != lwc_error_ok)
-					return css_error_from_lwc_error(lerror);
-
-				if (match && RULE_HAS_BYTECODE(head)) {
-					if (css_bloom_in_bloom(
-							head->sel_chain_bloom,
-							req->node_bloom) &&
-					    _chain_good_for_element_name(
-							head->sel,
-							&req->qname,
-							req->str->universal) &&
-					    mq_rule_good_for_media(
-							head->sel->rule,
-							req->unit_ctx,
-							req->media,
-							req->str)) {
-						/* Found a match */
-						break;
-					}
-				}
-			}
-			head = head->next;
-		}
-	}
-
-	if (head == NULL)
-		head = &empty_slot;
-
-	(*next) = (const css_selector **) head;
+	(*next) = (const css_selector **) _find_in_chain(
+			((const hash_entry *) current)->next,
+			req->id->insensitive, req, true);
 
 	return CSS_OK;
 }
