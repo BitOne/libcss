@@ -20,6 +20,11 @@
 #include "select/font_face.h"
 #include "select/matched.h"
 
+/** Strings in a sheet before it gets a table to find them by their hash */
+#define FEW_STRINGS 32
+/** Entries of this table, a power of two */
+#define STRING_SLOTS 1024
+
 static css_error _add_selectors(css_stylesheet *sheet, css_rule *rule);
 static css_error _remove_selectors(css_stylesheet *sheet, css_rule *rule);
 static size_t _rule_size(const css_rule *rule);
@@ -74,6 +79,8 @@ css_error css__stylesheet_string_append(css_stylesheet *sheet,
  *
  * \post Ownership of \a string reference is passed to the stylesheet (even on failure)
  * \note The returned string number is guaranteed to be non-zero
+ * \note A string can be in the vector of a large sheet more than once, when
+ *       another one took its place in the table
  */
 css_error css__stylesheet_string_add(css_stylesheet *sheet, lwc_string *string, uint32_t *string_number)
 {
@@ -81,6 +88,27 @@ css_error css__stylesheet_string_add(css_stylesheet *sheet, lwc_string *string, 
 
 	if (string == NULL)
 		return CSS_BADPARM;
+
+	if (sheet->string_slots == NULL && sheet->string_vector_c >= FEW_STRINGS)
+		sheet->string_slots = calloc(STRING_SLOTS, sizeof(uint32_t));
+
+	if (sheet->string_slots != NULL) {
+		uint32_t *slot = &sheet->string_slots[
+				lwc_string_hash_value(string) &
+				(STRING_SLOTS - 1)];
+		css_error error;
+
+		if (*slot != 0 && sheet->string_vector[*slot - 1] == string) {
+			lwc_string_unref(string);
+			*string_number = *slot;
+			return CSS_OK;
+		}
+		error = css__stylesheet_string_append(sheet, string,
+				string_number);
+		if (error == CSS_OK)
+			*slot = *string_number;
+		return error;
+	}
 
 	/* search for the string in the existing vector */
 	for (new_string_number = 0;
@@ -316,6 +344,7 @@ css_error css_stylesheet_destroy(css_stylesheet *sheet)
 
 	if (sheet->string_vector != NULL)
 		free(sheet->string_vector);
+	free(sheet->string_slots);
 
 	css__propstrings_unref();
 

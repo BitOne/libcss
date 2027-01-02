@@ -315,6 +315,8 @@ struct css_stylesheet {
 						 * length in entries */
 	uint32_t string_vector_c;               /**< The number of string
 						 * vector entries used */
+	uint32_t *string_slots;                 /**< String numbers by hash, or
+						 * NULL for few strings */
 
 	struct css_resolved_cache *resolved;	/**< Declarations with
 						 * references that were
